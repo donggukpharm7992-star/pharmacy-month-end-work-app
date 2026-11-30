@@ -258,8 +258,13 @@ export function resolveStaffAssignmentEdits(
   edits: Record<string, string>,
   year: number,
   month: number,
-  earlyNames: string[]
+  earlyNames: string[],
+  anchor?: StaffAssignmentAnchor
 ): StaffAssignmentRow[] {
+  const monthKey = `${year}-${String(month).padStart(2, "0")}`;
+  const anchorMonthKey = anchor
+    ? `${anchor.year}-${String(anchor.month).padStart(2, "0")}`
+    : injectionTaskRevisionMonth;
   return rows.map((row, index) => {
     const resolved = { ...row } as StaffAssignmentRow;
     staffAssignmentColumns.forEach((column) => {
@@ -268,6 +273,25 @@ export function resolveStaffAssignmentEdits(
         resolved[column.key] = edits[key] as never;
       }
     });
+    if (staffAssignmentTemplate[index]?.task === "주사" && monthKey >= injectionTaskRevisionMonth) {
+      for (const column of ["morningTask", "afternoonTask"] as const) {
+        let latestMonth = anchorMonthKey > injectionTaskRevisionMonth ? anchorMonthKey : injectionTaskRevisionMonth;
+        let value = row[column];
+        for (const [key, edit] of Object.entries(edits)) {
+          const match = /^(\d{4}-(?:0[1-9]|1[0-2])):(\d+):(morningTask|afternoonTask)$/.exec(key);
+          if (!match || Number(match[2]) !== index || match[3] !== column) continue;
+          if (match[1] >= latestMonth && match[1] <= monthKey) {
+            latestMonth = match[1];
+            value = edit;
+          }
+        }
+        // Old monthly saves and exported finals may still contain the original Excel defaults.
+        const legacyValues = [staffAssignmentTemplate[index][column], ...legacyInjectionTaskValues[column]];
+        resolved[column] = legacyValues.some((legacy) => legacy.replace(/\s/g, "") === value.replace(/\s/g, ""))
+          ? injectionTaskRevision[column]
+          : value;
+      }
+    }
     const earlyLunch = earlyNames.includes(resolved.primaryName);
     return {
       ...resolved,
@@ -277,3 +301,14 @@ export function resolveStaffAssignmentEdits(
     };
   });
 }
+
+const injectionTaskRevisionMonth = "2025-11";
+const injectionTaskRevision = {
+  morningTask: "병동약 주사 채우기/ 외래/퇴원챙기기, 외래 주사 챙기기",
+  afternoonTask: "주사, 냉장 주사 반납 정리/ 주사,수액 채우기 / 외래/퇴원챙기기, 외래 주사 챙기기/외래약국 청소"
+};
+
+const legacyInjectionTaskValues = {
+  morningTask: [],
+  afternoonTask: ["주사/수액 채우기 / 외래/퇴원챙기기, 외래 주사 챙기기/외래약국 청소"]
+};

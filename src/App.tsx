@@ -724,7 +724,8 @@ export default function App() {
     staffCellEdits,
     year,
     month,
-    assignmentNameLists.staffEarlyNames
+    assignmentNameLists.staffEarlyNames,
+    staffAnchor
   );
   const pharmacistAssignment = useMemo(
     () => buildPharmacistAssignment(year, month, {

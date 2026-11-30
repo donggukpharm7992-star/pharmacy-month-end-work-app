@@ -174,4 +174,96 @@ describe("staff task assignment rotation", () => {
     expect(resolved[1].lunchEarly).toBe("");
     expect(resolved[1].lunchLate).toBe("식사");
   });
+
+  it("keeps the November 2025 injection duties in later months without an export", () => {
+    for (const [year, month] of [[2025, 11], [2025, 12], [2026, 1], [2027, 11]]) {
+      const rows = rotateStaffAssignments(staffAssignmentTemplate, staffAssignmentMonthOffset(year, month));
+      const resolved = resolveStaffAssignmentEdits(rows, {}, year, month, defaultStaffEarlyNames);
+
+      expect(resolved[5].morningTask).toBe("병동약 주사 채우기/ 외래/퇴원챙기기, 외래 주사 챙기기");
+      expect(resolved[5].afternoonTask).toBe("주사, 냉장 주사 반납 정리/ 주사,수액 채우기 / 외래/퇴원챙기기, 외래 주사 챙기기/외래약국 청소");
+      expect(resolved[5].primaryName).toBe(rows[5].primaryName);
+      expect(resolved[4].morningTask).toBe(rows[4].morningTask);
+    }
+  });
+
+  it("carries saved injection duty edits forward chronologically, including blanks, but keeps names monthly", () => {
+    const edits = JSON.parse(JSON.stringify({
+      "2026-01:5:morningTask": "다음 수정 업무",
+      "2025-11:5:morningTask": "11월 수정 업무",
+      "2025-11:5:afternoonTask": "",
+      "2025-11:5:primaryName": "11월 담당자",
+      "2027-01:5:afternoonTask": "미래 업무"
+    }));
+    const decemberRows = rotateStaffAssignments(staffAssignmentTemplate, 0);
+    const december = resolveStaffAssignmentEdits(decemberRows, edits, 2025, 12, defaultStaffEarlyNames);
+    const january = resolveStaffAssignmentEdits(decemberRows, edits, 2026, 1, defaultStaffEarlyNames);
+
+    expect(december[5].morningTask).toBe("11월 수정 업무");
+    expect(december[5].afternoonTask).toBe("");
+    expect(december[5].primaryName).toBe(decemberRows[5].primaryName);
+    expect(january[5].morningTask).toBe("다음 수정 업무");
+    expect(january[5].afternoonTask).toBe("");
+  });
+
+  it("preserves newer finalized injection duties and allows later draft edits", () => {
+    const rows = staffAssignmentTemplate.map((row) => ({ ...row }));
+    rows[5].morningTask = "최종본 오전 업무";
+    const anchor = { year: 2026, month: 2, rows };
+    const edits = {
+      "2025-11:5:morningTask": "예전 업무",
+      "2026-03:5:afternoonTask": "3월 수정 업무"
+    };
+    const resolved = resolveStaffAssignmentEdits(
+      rotateFinalizedStaffAssignments(anchor, 2026, 3), edits, 2026, 3, defaultStaffEarlyNames, anchor
+    );
+
+    expect(resolved[5].morningTask).toBe("최종본 오전 업무");
+    expect(resolved[5].afternoonTask).toBe("3월 수정 업무");
+  });
+
+  it("updates legacy injection defaults in saved finals and monthly cells", () => {
+    const anchor = { year: 2026, month: 2, rows: staffAssignmentTemplate };
+    const edits = { "2026-03:5:morningTask": staffAssignmentTemplate[5].morningTask };
+    const resolved = resolveStaffAssignmentEdits(
+      rotateFinalizedStaffAssignments(anchor, 2026, 3), edits, 2026, 3, defaultStaffEarlyNames, anchor
+    );
+
+    expect(resolved[5].morningTask).toContain("병동약 주사 채우기");
+    expect(resolved[5].afternoonTask).toContain("외래약국 청소");
+  });
+
+  it("keeps current-month injection edits ahead of the final and carries them across a year boundary", () => {
+    const anchor = { year: 2025, month: 11, rows: staffAssignmentTemplate };
+    const edits = { "2025-11:5:morningTask": "11월 최종 수정", "2025-12:5:afternoonTask": "12월 수정" };
+    const november = resolveStaffAssignmentEdits(anchor.rows, edits, 2025, 11, defaultStaffEarlyNames, anchor);
+    const exported = { year: 2025, month: 11, rows: november };
+    const january = resolveStaffAssignmentEdits(
+      rotateFinalizedStaffAssignments(exported, 2026, 1), edits, 2026, 1, defaultStaffEarlyNames, exported
+    );
+
+    expect(november[5].morningTask).toBe("11월 최종 수정");
+    expect(january[5].morningTask).toBe("11월 최종 수정");
+    expect(january[5].afternoonTask).toBe("12월 수정");
+  });
+
+  it("preserves the original injection duties before November 2025", () => {
+    const resolved = resolveStaffAssignmentEdits(staffAssignmentTemplate, {}, 2025, 10, defaultStaffEarlyNames);
+
+    expect(resolved[5].morningTask).toBe(staffAssignmentTemplate[5].morningTask);
+    expect(resolved[5].afternoonTask).toBe(staffAssignmentTemplate[5].afternoonTask);
+  });
+
+  it("updates the legacy December duties observed in the deployed app, including spacing differences", () => {
+    const decemberFinal = staffAssignmentTemplate.map((row) => ({ ...row }));
+    decemberFinal[5].afternoonTask = "주사/수액 채우기 / 외래/퇴원챙기기, 외래 주사 챙기기/외래약국 청소";
+    const anchor = { year: 2026, month: 12, rows: decemberFinal };
+    const edits = {
+      "2026-12:5:morningTask": "병동약 반납업무 / PTP 약정리/외래/퇴원챙기기,\n외래 주사 챙기기"
+    };
+    const resolved = resolveStaffAssignmentEdits(decemberFinal, edits, 2026, 12, defaultStaffEarlyNames, anchor);
+
+    expect(resolved[5].morningTask).toBe("병동약 주사 채우기/ 외래/퇴원챙기기, 외래 주사 챙기기");
+    expect(resolved[5].afternoonTask).toBe("주사, 냉장 주사 반납 정리/ 주사,수액 채우기 / 외래/퇴원챙기기, 외래 주사 챙기기/외래약국 청소");
+  });
 });
