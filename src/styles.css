@@ -873,6 +873,11 @@ textarea {
   table-layout: fixed;
 }
 
+.document-data-table th,
+.document-sheet .editable-fields span {
+  white-space: pre-line;
+}
+
 .document-data-table th:nth-child(2),
 .document-data-table td:nth-child(2) {
   width: 30px;

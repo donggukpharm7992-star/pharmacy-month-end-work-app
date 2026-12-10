@@ -1744,9 +1744,14 @@ function AssignmentTab({
 
 function getDocumentColumns(item: MonthEndPrintItem, edits: DocumentColumnEdits) {
   const savedColumns = edits[item.id];
-  if (item.id === "compounding-powder" && savedColumns?.length === item.columns.length - 1) {
+  if (item.id === "compounding-powder") {
     const addedColumnIndex = item.columns.length - 2;
-    return [...savedColumns.slice(0, addedColumnIndex), item.columns[addedColumnIndex], ...savedColumns.slice(addedColumnIndex)];
+    if (savedColumns?.length === item.columns.length - 1) {
+      return [...savedColumns.slice(0, addedColumnIndex), item.columns[addedColumnIndex], ...savedColumns.slice(addedColumnIndex)];
+    }
+    if (savedColumns?.length === item.columns.length && ["필터 교체", "필터교체", "필터교체(월1회)"].includes(savedColumns[addedColumnIndex])) {
+      return savedColumns.map((column, index) => index === addedColumnIndex ? item.columns[index] : column);
+    }
   }
   const removedColumnIndex = item.legacyRemovedColumnIndex;
   if (removedColumnIndex !== undefined && savedColumns?.length === item.columns.length + 1) {
