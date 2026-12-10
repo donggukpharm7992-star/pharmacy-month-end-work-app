@@ -169,6 +169,7 @@ export const monthEndDocumentGroups: MonthEndDocumentGroup[] = [
           "포장기3",
           "콩콩이 산제기(작동)",
           "분쇄기 2대(작동)",
+          "필터 교체",
           "점검자"
         ]
       },

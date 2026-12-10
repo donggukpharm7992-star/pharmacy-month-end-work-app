@@ -1744,6 +1744,10 @@ function AssignmentTab({
 
 function getDocumentColumns(item: MonthEndPrintItem, edits: DocumentColumnEdits) {
   const savedColumns = edits[item.id];
+  if (item.id === "compounding-powder" && savedColumns?.length === item.columns.length - 1) {
+    const addedColumnIndex = item.columns.length - 2;
+    return [...savedColumns.slice(0, addedColumnIndex), item.columns[addedColumnIndex], ...savedColumns.slice(addedColumnIndex)];
+  }
   const removedColumnIndex = item.legacyRemovedColumnIndex;
   if (removedColumnIndex !== undefined && savedColumns?.length === item.columns.length + 1) {
     return savedColumns.filter((_, index) => index !== removedColumnIndex);
