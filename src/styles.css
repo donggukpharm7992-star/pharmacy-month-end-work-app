@@ -1449,6 +1449,8 @@ textarea {
   }
 
   .print-document-sheet {
+    width: 100%;
+    max-width: 100%;
     break-inside: avoid;
     page-break-inside: avoid;
     break-after: page;
@@ -1524,6 +1526,11 @@ textarea {
     table-layout: fixed;
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  .print-document-sheet .document-data-table th:first-child,
+  .print-document-sheet .document-data-table td:first-child {
+    text-align: center;
   }
 
   .print-document-sheet.print-document-landscape .document-data-table {
@@ -1606,7 +1613,7 @@ textarea {
   .refrigerator-prepare-pm,
   .refrigerator-temp-humidity,
   .refrigerator-outpatient {
-    padding: 6mm 6mm 4mm;
+    padding: 12mm 12mm 10mm;
   }
 
   .refrigerator-ward-am .document-data-table,
@@ -1615,7 +1622,7 @@ textarea {
   .refrigerator-prepare-pm .document-data-table,
   .refrigerator-temp-humidity .document-data-table,
   .refrigerator-outpatient .document-data-table {
-    height: 175mm;
+    height: 195mm;
     break-inside: avoid;
     page-break-inside: avoid;
   }
@@ -1647,18 +1654,18 @@ textarea {
   }
 
   .refrigerator-outpatient .document-data-table {
-    height: 185mm;
+    height: 190mm;
   }
 
   .refrigerator-outpatient .document-data-table th,
   .refrigerator-outpatient .document-data-table td {
-    height: 21px !important;
+    height: 20px !important;
     padding: 2px 2px;
     font-size: 9px;
   }
 
   .refrigerator-outpatient .document-data-table tr {
-    height: 21px;
+    height: 20px;
   }
 
   .refrigerator-ward-am .document-data-table th:first-child,
@@ -1673,7 +1680,10 @@ textarea {
   .refrigerator-temp-humidity .document-data-table td:first-child,
   .refrigerator-outpatient .document-data-table th:first-child,
   .refrigerator-outpatient .document-data-table td:first-child {
-    width: 28px;
+    width: 34px;
+    min-width: 34px;
+    text-align: center;
+    white-space: nowrap;
   }
 
   .refrigerator-ward-am .document-data-table th:nth-child(2),
@@ -1688,29 +1698,48 @@ textarea {
   .refrigerator-temp-humidity .document-data-table td:nth-child(2),
   .refrigerator-outpatient .document-data-table th:nth-child(2),
   .refrigerator-outpatient .document-data-table td:nth-child(2) {
-    width: 48px;
-    min-width: 48px;
-    font-size: 8.5px;
+    width: 46px;
+    min-width: 46px;
+    font-size: 8px;
+    text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
+  .refrigerator-ward-am .document-data-table th:nth-child(n + 3),
+  .refrigerator-ward-am .document-data-table td:nth-child(n + 3),
+  .refrigerator-ward-pm .document-data-table th:nth-child(n + 3),
+  .refrigerator-ward-pm .document-data-table td:nth-child(n + 3),
+  .refrigerator-prepare-am .document-data-table th:nth-child(n + 3),
+  .refrigerator-prepare-am .document-data-table td:nth-child(n + 3),
+  .refrigerator-prepare-pm .document-data-table th:nth-child(n + 3),
+  .refrigerator-prepare-pm .document-data-table td:nth-child(n + 3),
+  .refrigerator-temp-humidity .document-data-table th:nth-child(n + 3),
+  .refrigerator-temp-humidity .document-data-table td:nth-child(n + 3),
+  .refrigerator-outpatient .document-data-table th:nth-child(n + 3),
+  .refrigerator-outpatient .document-data-table td:nth-child(n + 3) {
+    width: auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .medical-device-clean-room {
-    padding: 3mm 5mm;
+    padding: 10mm 12mm 8mm;
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
   .medical-device-clean-room h3 {
-    margin: 0 0 1.5mm;
-    font-size: 13.5px;
+    margin: 0 0 2mm;
+    font-size: 14px;
+    line-height: 1.25;
   }
 
   .medical-device-clean-room .print-approval-box {
     float: right;
-    width: 25%;
-    margin: 0 0 1.5mm 4mm;
+    width: 24%;
+    margin: 0 0 2mm 4mm;
   }
 
   .medical-device-clean-room .print-approval-box > div {
@@ -1738,37 +1767,38 @@ textarea {
   .medical-device-clean-room .equipment-document-table td {
     padding: 2px 1px;
     font-size: 8px;
-    line-height: 1.2;
-    height: 20px !important;
+    line-height: 1.15;
+    height: 19px !important;
     vertical-align: middle;
     white-space: normal;
     overflow-wrap: anywhere;
   }
 
   .medical-device-clean-room .equipment-document-table tr {
-    height: 20px;
+    height: 19px;
   }
 
   .medical-device-clean-room .equipment-document-table {
     clear: both;
-    height: 132mm;
+    height: 130mm;
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
   .medical-device-clean-room .equipment-document-table th:first-child,
   .medical-device-clean-room .equipment-document-table td:first-child {
-    width: 70px;
+    width: 64px;
   }
 
   .medical-device-clean-room .equipment-document-table th:nth-child(2),
   .medical-device-clean-room .equipment-document-table td:nth-child(2) {
-    width: 150px;
+    width: 132px;
   }
 
   .medical-device-clean-room .equipment-document-table th:last-child,
   .medical-device-clean-room .equipment-document-table td:last-child {
-    width: 42px;
+    width: auto;
+    padding: 2px 0;
   }
 
   .medical-device-clean-room .equipment-document-table th:not(:first-child):not(:nth-child(2)):not(:last-child),
@@ -1780,7 +1810,7 @@ textarea {
   .compounding-powder,
   .compounding-tablet,
   .compounding-cleaning-log {
-    padding: 2mm 4mm 1mm;
+    padding: 10mm 12mm 8mm;
     break-inside: avoid;
     page-break-inside: avoid;
   }
@@ -1788,16 +1818,17 @@ textarea {
   .compounding-powder h3,
   .compounding-tablet h3,
   .compounding-cleaning-log h3 {
-    margin: 0 0 1.5mm;
-    font-size: 13.5px;
+    margin: 0 0 2mm;
+    font-size: 14px;
+    line-height: 1.25;
   }
 
   .compounding-powder .print-approval-box,
   .compounding-tablet .print-approval-box,
   .compounding-cleaning-log .print-approval-box {
     float: right;
-    width: 25%;
-    margin: 0 0 1.5mm 4mm;
+    width: 24%;
+    margin: 0 0 2mm 4mm;
   }
 
   .compounding-powder .print-approval-box > div,
@@ -1826,17 +1857,17 @@ textarea {
   .compounding-cleaning-log .document-data-table {
     clear: both;
     width: 100%;
-    height: 140mm;
+    height: 136mm;
     table-layout: fixed;
   }
 
   .compounding-powder .document-data-table thead th,
   .compounding-tablet .document-data-table thead th,
   .compounding-cleaning-log .document-data-table thead th {
-    padding: 2px;
+    padding: 2px 1.5px;
     font-size: 8px;
     line-height: 1.15;
-    height: 22px;
+    height: 21px;
   }
 
   .compounding-powder .document-data-table tbody tr,
@@ -1845,16 +1876,16 @@ textarea {
   .compounding-tablet .document-data-table tbody td,
   .compounding-cleaning-log .document-data-table tbody tr,
   .compounding-cleaning-log .document-data-table tbody td {
-    height: 15.5px;
+    height: 15px;
     box-sizing: border-box;
   }
 
   .compounding-powder .document-data-table tbody td,
   .compounding-tablet .document-data-table tbody td,
   .compounding-cleaning-log .document-data-table tbody td {
-    padding: 1px 2px;
+    padding: 1px 1.5px;
     font-size: 8px;
-    line-height: 1.1;
+    line-height: 1.05;
     vertical-align: middle;
   }
 
@@ -1864,8 +1895,9 @@ textarea {
   .compounding-tablet .document-data-table td:first-child,
   .compounding-cleaning-log .document-data-table th:first-child,
   .compounding-cleaning-log .document-data-table td:first-child {
-    width: 30px;
-    min-width: 30px;
+    width: 34px;
+    min-width: 34px;
+    text-align: center;
     white-space: nowrap;
   }
 
@@ -1875,9 +1907,10 @@ textarea {
   .compounding-tablet .document-data-table td:nth-child(2),
   .compounding-cleaning-log .document-data-table th:nth-child(2),
   .compounding-cleaning-log .document-data-table td:nth-child(2) {
-    width: 56px;
-    min-width: 56px;
+    width: 54px;
+    min-width: 54px;
     font-size: 8px;
+    text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1904,20 +1937,21 @@ textarea {
   }
 
   .washing-room-disinfection {
-    padding: 2mm 4mm 1mm;
+    padding: 10mm 12mm 8mm;
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
   .washing-room-disinfection h3 {
-    margin: 0 0 1.5mm;
-    font-size: 13.5px;
+    margin: 0 0 2mm;
+    font-size: 14px;
+    line-height: 1.25;
   }
 
   .washing-room-disinfection .print-approval-box {
     float: right;
-    width: 25%;
-    margin: 0 0 1.5mm 4mm;
+    width: 24%;
+    margin: 0 0 2mm 4mm;
   }
 
   .washing-room-disinfection .print-approval-box > div {
@@ -1945,25 +1979,25 @@ textarea {
   .washing-room-disinfection .document-data-table {
     clear: both;
     width: 100%;
-    height: 138mm;
+    height: 134mm;
     table-layout: fixed;
   }
 
   .washing-room-disinfection .document-data-table thead th {
-    padding: 2px;
+    padding: 2px 1.5px;
     font-size: 8px;
     line-height: 1.15;
-    height: 22px;
+    height: 21px;
   }
 
   .washing-room-disinfection .document-data-table tbody tr,
   .washing-room-disinfection .document-data-table tbody td {
-    height: 15px;
+    height: 14.5px;
     box-sizing: border-box;
   }
 
   .washing-room-disinfection .document-data-table tbody td {
-    padding: 1px 2px;
+    padding: 1px 1.5px;
     font-size: 8px;
     line-height: 1.05;
     vertical-align: middle;
@@ -1971,16 +2005,18 @@ textarea {
 
   .washing-room-disinfection .document-data-table th:first-child,
   .washing-room-disinfection .document-data-table td:first-child {
-    width: 30px;
-    min-width: 30px;
+    width: 34px;
+    min-width: 34px;
+    text-align: center;
     white-space: nowrap;
   }
 
   .washing-room-disinfection .document-data-table th:nth-child(2),
   .washing-room-disinfection .document-data-table td:nth-child(2) {
-    width: 72px;
-    min-width: 72px;
+    width: 68px;
+    min-width: 68px;
     font-size: 8px;
+    text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
