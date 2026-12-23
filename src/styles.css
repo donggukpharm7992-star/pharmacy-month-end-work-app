@@ -898,17 +898,33 @@ textarea {
 
 .document-data-table th:nth-child(2),
 .document-data-table td:nth-child(2) {
-  width: 72px;
-  min-width: 72px;
+  width: 84px;
+  min-width: 84px;
   white-space: nowrap;
 }
 
 .document-data-table .holiday-inline {
-  display: inline;
+  display: inline !important;
   margin-left: 4px;
   font-size: 10px;
   line-height: 1.1;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.document-sheet.washing-room-disinfection .document-data-table {
+  table-layout: fixed;
+}
+
+.document-sheet.washing-room-disinfection .document-data-table th:nth-child(2),
+.document-sheet.washing-room-disinfection .document-data-table td:nth-child(2) {
+  width: 88px;
+  min-width: 88px;
+}
+
+.document-sheet.washing-room-disinfection .document-data-table th:last-child,
+.document-sheet.washing-room-disinfection .document-data-table td:last-child {
+  width: 7%;
 }
 
 .equipment-document-table th:first-child,
@@ -1796,11 +1812,12 @@ textarea {
   }
 
   .print-document-sheet .document-data-table .holiday-inline {
-    display: inline;
-    margin-left: 2px;
-    font-size: 6.5px;
+    display: inline !important;
+    margin-left: 3px;
+    font-size: 7px;
     line-height: 1;
     font-weight: 600;
+    white-space: nowrap;
   }
 
   .washing-room-disinfection {
@@ -1878,8 +1895,8 @@ textarea {
 
   .washing-room-disinfection .document-data-table th:nth-child(2),
   .washing-room-disinfection .document-data-table td:nth-child(2) {
-    width: 56px;
-    min-width: 56px;
+    width: 76px;
+    min-width: 76px;
     font-size: 8px;
     white-space: nowrap;
     overflow: hidden;
@@ -1895,7 +1912,7 @@ textarea {
 
   .washing-room-disinfection .document-data-table th:last-child,
   .washing-room-disinfection .document-data-table td:last-child {
-    width: 11%;
+    width: 7%;
   }
 
   .workspace {

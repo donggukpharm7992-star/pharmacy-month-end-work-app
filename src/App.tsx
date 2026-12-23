@@ -1895,7 +1895,7 @@ function DocumentsTab({
         ))}
       </div>
 
-      <div className="document-sheet">
+      <div className={`document-sheet ${selectedItem.id}`}>
         <div className="document-sheet-title">
           <div>
             <h3>{year}년 {month}월 {selectedItem.title}</h3>
