@@ -11,7 +11,8 @@ describe("document and checklist grouping", () => {
     expect(monthEndDocumentGroups.map((group) => group.title)).toEqual([
       "냉장고 온습도 관리 기록부",
       "의료기기 일상 점검표",
-      "조제장비관리기록지"
+      "조제장비관리기록지",
+      "세척실 소독관리 기록지"
     ]);
   });
 
@@ -53,6 +54,37 @@ describe("document and checklist grouping", () => {
     const compounding = monthEndDocumentGroups.find((group) => group.title === "조제장비관리기록지");
 
     expect(compounding?.printItems.map((item) => item.title)).toEqual(["산제", "정제", "청소일지"]);
+  });
+
+  it("includes washing room disinfection log as a landscape month-end document", () => {
+    const washingRoom = monthEndDocumentGroups.find((group) => group.title === "세척실 소독관리 기록지");
+
+    expect(washingRoom).toMatchObject({
+      sourceFile: "★세척실 소독관리 기록지.xlsx",
+      orientation: "landscape"
+    });
+    expect(washingRoom?.printItems).toHaveLength(1);
+    expect(washingRoom?.printItems[0]).toMatchObject({
+      id: "washing-room-disinfection",
+      title: "세척실 일별 점검표",
+      orientation: "landscape"
+    });
+    expect(washingRoom?.printItems[0].notes).toHaveLength(2);
+    expect(washingRoom?.printItems[0].columns).toHaveLength(11);
+    expect(washingRoom?.printItems[0].columns).toEqual(
+      expect.arrayContaining([
+        "보호구\n착용",
+        "희석액 제조\n(물2L+1정)",
+        "15분 방치\n소독",
+        "점검자",
+        "비고"
+      ])
+    );
+
+    const landscapeTitles = monthEndDocumentGroups
+      .filter((group) => group.orientation === "landscape")
+      .map((group) => group.title);
+    expect(landscapeTitles).toContain("세척실 소독관리 기록지");
   });
 
   it("groups staff checklists by requested print pages", () => {

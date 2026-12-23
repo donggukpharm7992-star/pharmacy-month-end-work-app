@@ -198,6 +198,37 @@ export const monthEndDocumentGroups: MonthEndDocumentGroup[] = [
         columns: ["경구약장(PTP)", "ATC앞(ATC)", "ATC뒤(추/긴)", "산제예제장(산제)", "외용/탕비실(외용)", "주사장(주사)", "주사냉장고(PRN2)", "점검자"]
       }
     ]
+  },
+  {
+    title: "세척실 소독관리 기록지",
+    sourceFile: "★세척실 소독관리 기록지.xlsx",
+    editableFields: ["세척·소독 점검 항목", "점검자", "비고"],
+    orientation: "landscape",
+    printItems: [
+      {
+        id: "washing-room-disinfection",
+        title: "세척실 일별 점검표",
+        sourceSheet: "세척실 일별 점검표",
+        orientation: "landscape",
+        notes: [
+          "표준 희석: 상온 물 2L + 바이오스팟 1정 (당일 제조·작업 후 잔여액 전량 폐기) / 소독 방치: 15분 (초과 방치 금지)",
+          "안전 수칙: ① 타 세제(산성·락스 등) 혼합 금지 ② 온수 사용 금지 ③ 눈·피부 접촉 시 흐르는 물 15분 이상 세척 후 진료 | 기재: ○(시행) / X(미시행·이상) / /(해당없음)"
+        ],
+        columns: [
+          "보호구\n착용",
+          "24h 환기·\n전등 유지",
+          "사전\n물세척",
+          "희석액 제조\n(물2L+1정)",
+          "수전·수조\n내벽 닦기",
+          "싱크 상단·\n거름망 닦기",
+          "15분 방치\n소독",
+          "잔여액 폐기·\n헹굼·건조",
+          "보호구 탈의·\n손 위생",
+          "점검자",
+          "비고"
+        ]
+      }
+    ]
   }
 ];
 
