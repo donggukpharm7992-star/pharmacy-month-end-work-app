@@ -1,4 +1,5 @@
 import {
+  BellRing,
   Check,
   CheckCircle2,
   ClipboardPaste,
@@ -140,8 +141,23 @@ export function WorkResultTab({
   const [publishingCloud, setPublishingCloud] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [connectedFolderName, setConnectedFolderName] = useState("");
+  const [milestoneModalOpen, setMilestoneModalOpen] = useState(false);
+  const [dismissedMilestoneMonth, setDismissedMilestoneMonth] = useState("");
 
   const currentMonthKey = `${sheet.year}-${String(sheet.month).padStart(2, "0")}`;
+  const milestoneRows = leaveRows.filter((r) => Boolean(r.milestoneAlert));
+  const month2Rows = milestoneRows.filter((r) => r.milestoneAlert === "month2");
+  const month11Rows = milestoneRows.filter((r) => r.milestoneAlert === "month11");
+
+  useEffect(() => {
+    if (
+      subTab === "staff" &&
+      milestoneRows.length > 0 &&
+      dismissedMilestoneMonth !== currentMonthKey
+    ) {
+      setMilestoneModalOpen(true);
+    }
+  }, [currentMonthKey, dismissedMilestoneMonth, milestoneRows.length, subTab]);
   const confirmStats = sheet.rows.reduce(
     (acc, row) => {
       const st = resolveRowConfirmationStatus(
@@ -620,6 +636,105 @@ export function WorkResultTab({
               </table>
             </div>
           </section>
+
+          {milestoneModalOpen && milestoneRows.length > 0 && (
+            <div
+              className="wr-modal-backdrop no-print"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="wr-milestone-modal-title"
+            >
+              <div className="wr-modal-card">
+                <div className="wr-modal-head">
+                  <div className="wr-modal-title-wrap">
+                    <BellRing size={18} />
+                    <h3 id="wr-milestone-modal-title">
+                      입사 2개월 · 11개월 도래 알림 (7일 전 안내)
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() => {
+                      setDismissedMilestoneMonth(currentMonthKey);
+                      setMilestoneModalOpen(false);
+                    }}
+                  >
+                    <X size={15} /> 닫기
+                  </button>
+                </div>
+
+                <div className="wr-modal-body">
+                  {month2Rows.length > 0 && (
+                    <div className="wr-milestone-group month2">
+                      <h4>입사 2개월 시점 ({month2Rows.length}명)</h4>
+                      <ul>
+                        {month2Rows.map((item) => (
+                          <li key={`m2-${item.member.id}`}>
+                            <strong>
+                              {item.member.name} ({ROLE_LABELS[item.member.role]})
+                            </strong>
+                            <span>
+                              입사일 {item.hireDate} ·{" "}
+                              {item.milestoneAlert === "month2" ? "2개월" : "11개월"} 시점{" "}
+                              {item.milestoneTargetDate} (
+                              {item.milestoneDaysLeft === 0
+                                ? "오늘 도래"
+                                : `${item.milestoneDaysLeft}일 전`}
+                              )
+                              {!item.isNight && item.remainingDays !== null
+                                ? ` · 잔여연차 ${formatLeaveNumber(item.remainingDays)}개`
+                                : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {month11Rows.length > 0 && (
+                    <div className="wr-milestone-group month11">
+                      <h4>입사 11개월 시점 · 다음 달 만 1년 도래 예정 ({month11Rows.length}명)</h4>
+                      <ul>
+                        {month11Rows.map((item) => (
+                          <li key={`m11-${item.member.id}`}>
+                            <strong>
+                              {item.member.name} ({ROLE_LABELS[item.member.role]})
+                            </strong>
+                            <span>
+                              입사일 {item.hireDate} ·{" "}
+                              {item.milestoneAlert === "month2" ? "2개월" : "11개월"} 시점{" "}
+                              {item.milestoneTargetDate} (
+                              {item.milestoneDaysLeft === 0
+                                ? "오늘 도래"
+                                : `${item.milestoneDaysLeft}일 전`}
+                              )
+                              {!item.isNight && item.remainingDays !== null
+                                ? ` · 잔여연차 ${formatLeaveNumber(item.remainingDays)}개`
+                                : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                <div className="wr-modal-footer">
+                  <button
+                    type="button"
+                    className="wr-primary-btn"
+                    onClick={() => {
+                      setDismissedMilestoneMonth(currentMonthKey);
+                      setMilestoneModalOpen(false);
+                    }}
+                  >
+                    확인했습니다
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       ) : (
         <>
@@ -1149,14 +1264,25 @@ export function WorkResultTab({
               </h3>
               <div className="wr-sheet-hr">
                 <div>기준일 : {sheet.year}년 {sheet.month}월 말일</div>
+                {milestoneRows.length > 0 && (
+                  <button
+                    type="button"
+                    className="wr-milestone-trigger no-print"
+                    onClick={() => setMilestoneModalOpen(true)}
+                  >
+                    <BellRing size={14} /> 입사 2·11개월 알림 ({milestoneRows.length}명)
+                  </button>
+                )}
               </div>
             </div>
 
             <p className="wr-leave-rule-banner">
               <strong>연차 산정 기준:</strong> 입사일 빠른 순 정렬 · 1년 미만 월 1개 발생(총 11개) ·
               만 1년 경과 시 15개 추가 발생(2년 만료 시점까지 총 26개) ·{" "}
-              <strong>N(나이트) 직원은 연차 미표기</strong> · 근무표에 새 직원 추가 시 하단에 자동
-              표시되며 입사일(근무 시작일) 지정 시 이전 날짜는 <code>off</code>로 자동 반영됩니다.
+              <strong>N(나이트) 직원은 연차 미표기</strong> · 현재일 기준{" "}
+              <span className="wr-milestone-pill month2">입사 2개월</span>{" "}
+              <span className="wr-milestone-pill month11">입사 11개월</span> 도래{" "}
+              <strong>7일 전~당일</strong> 직원은 유색 표시 및 팝업으로 안내됩니다.
             </p>
 
             <div className="wr-table-scroll">
@@ -1181,11 +1307,31 @@ export function WorkResultTab({
                 <tbody>
                   {leaveRows.map((item) => {
                     const profile = leaveProfiles[item.member.id];
+                    const rowClasses = [
+                      item.isNight ? "wr-leave-row-night" : "",
+                      item.milestoneAlert === "month2" ? "wr-leave-row-month2" : "",
+                      item.milestoneAlert === "month11" ? "wr-leave-row-month11" : ""
+                    ]
+                      .filter(Boolean)
+                      .join(" ");
                     return (
-                      <tr key={item.member.id} className={item.isNight ? "wr-leave-row-night" : ""}>
+                      <tr key={item.member.id} className={rowClasses}>
                         <td className="col-no">{item.no}</td>
                         <td className="col-role">{ROLE_LABELS[item.member.role]}</td>
-                        <td className="col-name">{item.member.name}</td>
+                        <td className="col-name">
+                          <div>{item.member.name}</div>
+                          {item.milestoneAlert && (
+                            <span
+                              className={`wr-milestone-pill ${item.milestoneAlert}`}
+                              title={item.milestoneLabel}
+                            >
+                              {item.milestoneAlert === "month2" ? "2개월" : "11개월"}{" "}
+                              {item.milestoneDaysLeft === 0
+                                ? "D-Day"
+                                : `D-${item.milestoneDaysLeft}`}
+                            </span>
+                          )}
+                        </td>
                         <td className="col-hire">
                           {isReadOnly ? (
                             <span>{item.hireDate || "-"}</span>
@@ -1299,6 +1445,105 @@ export function WorkResultTab({
               </table>
             </div>
           </section>
+
+          {milestoneModalOpen && milestoneRows.length > 0 && (
+            <div
+              className="wr-modal-backdrop no-print"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="wr-milestone-modal-title"
+            >
+              <div className="wr-modal-card">
+                <div className="wr-modal-head">
+                  <div className="wr-modal-title-wrap">
+                    <BellRing size={18} />
+                    <h3 id="wr-milestone-modal-title">
+                      입사 2개월 · 11개월 도래 알림 (7일 전 안내)
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() => {
+                      setDismissedMilestoneMonth(currentMonthKey);
+                      setMilestoneModalOpen(false);
+                    }}
+                  >
+                    <X size={15} /> 닫기
+                  </button>
+                </div>
+
+                <div className="wr-modal-body">
+                  {month2Rows.length > 0 && (
+                    <div className="wr-milestone-group month2">
+                      <h4>입사 2개월 시점 ({month2Rows.length}명)</h4>
+                      <ul>
+                        {month2Rows.map((item) => (
+                          <li key={`m2-${item.member.id}`}>
+                            <strong>
+                              {item.member.name} ({ROLE_LABELS[item.member.role]})
+                            </strong>
+                            <span>
+                              입사일 {item.hireDate} ·{" "}
+                              {item.milestoneAlert === "month2" ? "2개월" : "11개월"} 시점{" "}
+                              {item.milestoneTargetDate} (
+                              {item.milestoneDaysLeft === 0
+                                ? "오늘 도래"
+                                : `${item.milestoneDaysLeft}일 전`}
+                              )
+                              {!item.isNight && item.remainingDays !== null
+                                ? ` · 잔여연차 ${formatLeaveNumber(item.remainingDays)}개`
+                                : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {month11Rows.length > 0 && (
+                    <div className="wr-milestone-group month11">
+                      <h4>입사 11개월 시점 · 다음 달 만 1년 도래 예정 ({month11Rows.length}명)</h4>
+                      <ul>
+                        {month11Rows.map((item) => (
+                          <li key={`m11-${item.member.id}`}>
+                            <strong>
+                              {item.member.name} ({ROLE_LABELS[item.member.role]})
+                            </strong>
+                            <span>
+                              입사일 {item.hireDate} ·{" "}
+                              {item.milestoneAlert === "month2" ? "2개월" : "11개월"} 시점{" "}
+                              {item.milestoneTargetDate} (
+                              {item.milestoneDaysLeft === 0
+                                ? "오늘 도래"
+                                : `${item.milestoneDaysLeft}일 전`}
+                              )
+                              {!item.isNight && item.remainingDays !== null
+                                ? ` · 잔여연차 ${formatLeaveNumber(item.remainingDays)}개`
+                                : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                <div className="wr-modal-footer">
+                  <button
+                    type="button"
+                    className="wr-primary-btn"
+                    onClick={() => {
+                      setDismissedMilestoneMonth(currentMonthKey);
+                      setMilestoneModalOpen(false);
+                    }}
+                  >
+                    확인했습니다
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

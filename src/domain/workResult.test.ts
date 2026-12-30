@@ -217,4 +217,51 @@ describe("buildStaffWorkResultSheet, annual leave baseline, sorting, and carryov
     const datedLeaveRows = leaveRows.filter((r) => r.hireDate !== "");
     expect(datedLeaveRows[datedLeaveRows.length - 1].member.name).toBe("신규직원");
   });
+
+  it("flags 2-month and 11-month tenure milestones within 7 days before target date", () => {
+    const scheduleDec = buildMonthSchedule(2026, 12, {
+      nightStaffPositions: [["이율경", "고우리"], ["이진명", "신혜경"], ["이현주", "현경아"]],
+      weekendStaff: ["김서훈", "송현우", "박현미"]
+    });
+    const sheetDec = buildStaffWorkResultSheet({
+      schedule: scheduleDec,
+      scheduleCellEdits: {},
+      nightStaffPositions: [["이율경", "고우리"], ["이진명", "신혜경"], ["이현주", "현경아"]],
+      weekendStaff: ["김서훈", "송현우", "박현미"],
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES
+    });
+
+    // 오늘 = 2026-12-30 기준: 이진명(2026-11-04)의 2개월 시점은 2027-01-04 (D-5 -> 알림 대상!)
+    const leaveOnDec30 = buildAnnualLeaveRows({
+      sheet: sheetDec,
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES,
+      workResultByMonth: {},
+      today: new Date(2026, 11, 30)
+    });
+    const jinmyung = leaveOnDec30.find((r) => r.member.name === "이진명")!;
+    expect(jinmyung.milestoneAlert).toBe("month2");
+    expect(jinmyung.milestoneDaysLeft).toBe(5);
+    expect(jinmyung.milestoneTargetDate).toBe("2027-01-04");
+
+    // 오늘 = 2026-11-14 기준: 송현우(2025-12-19)의 11개월 시점은 2026-11-19 (D-5 -> 알림 대상!)
+    const leaveOnNov14 = buildAnnualLeaveRows({
+      sheet: sheetDec,
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES,
+      workResultByMonth: {},
+      today: new Date(2026, 10, 14)
+    });
+    const hyunwoo = leaveOnNov14.find((r) => r.member.name === "송현우")!;
+    expect(hyunwoo.milestoneAlert).toBe("month11");
+    expect(hyunwoo.milestoneDaysLeft).toBe(5);
+    expect(hyunwoo.milestoneTargetDate).toBe("2026-11-19");
+
+    // 8일 전(2026-11-11)에는 아직 알림 미표시
+    const leaveOnNov11 = buildAnnualLeaveRows({
+      sheet: sheetDec,
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES,
+      workResultByMonth: {},
+      today: new Date(2026, 10, 11)
+    });
+    expect(leaveOnNov11.find((r) => r.member.name === "송현우")?.milestoneAlert).toBeUndefined();
+  });
 });

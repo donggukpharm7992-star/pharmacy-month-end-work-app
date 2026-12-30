@@ -94,6 +94,8 @@ export type StaffWorkResultSheet = {
   finalized: boolean;
 };
 
+export type LeaveMilestoneAlert = "month2" | "month11";
+
 export type StaffAnnualLeaveRow = {
   no: number;
   member: StaffWorkResultMember;
@@ -101,6 +103,10 @@ export type StaffAnnualLeaveRow = {
   tenureLabel: string;
   stageLabel: string;
   isNight: boolean;
+  milestoneAlert?: LeaveMilestoneAlert;
+  milestoneTargetDate?: string;
+  milestoneDaysLeft?: number;
+  milestoneLabel?: string;
   accruedDays: number | null;
   adjustment: number;
   priorUsedDays: number | null;
@@ -679,12 +685,67 @@ export function usedLeaveDaysFromMonthEdits(
   return used;
 }
 
+function addCalendarMonths(year: number, month: number, day: number, monthsToAdd: number): Date {
+  const totalMonths = year * 12 + (month - 1) + monthsToAdd;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (totalMonths % 12) + 1;
+  const maxDay = daysInMonth(targetYear, targetMonth);
+  return new Date(targetYear, targetMonth - 1, Math.min(day, maxDay));
+}
+
+function formatYmd(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
+    date.getDate()
+  ).padStart(2, "0")}`;
+}
+
+/**
+ * 현재일(today)이 입사일 기준 2개월 또는 11개월 도래일의 7일 전 ~ 당일(0 <= D-day <= 7)인지 판별
+ */
+export function evaluateTenureMilestone(
+  hireDateStr: string,
+  today: Date = new Date()
+): {
+  milestoneAlert?: LeaveMilestoneAlert;
+  milestoneTargetDate?: string;
+  milestoneDaysLeft?: number;
+  milestoneLabel?: string;
+} {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(hireDateStr)) return {};
+  const [hYear, hMonth, hDay] = hireDateStr.split("-").map(Number);
+  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  const checks: Array<{ key: LeaveMilestoneAlert; months: number; title: string }> = [
+    { key: "month2", months: 2, title: "입사 2개월" },
+    { key: "month11", months: 11, title: "입사 11개월" }
+  ];
+
+  for (const item of checks) {
+    const target = addCalendarMonths(hYear, hMonth, hDay, item.months);
+    const daysLeft = Math.round((target.getTime() - todayMidnight.getTime()) / DAY_MS);
+    if (daysLeft >= 0 && daysLeft <= 7) {
+      const targetStr = formatYmd(target);
+      const dLabel = daysLeft === 0 ? "D-Day" : `D-${daysLeft}`;
+      return {
+        milestoneAlert: item.key,
+        milestoneTargetDate: targetStr,
+        milestoneDaysLeft: daysLeft,
+        milestoneLabel: `${item.title} ${dLabel} (${targetStr})`
+      };
+    }
+  }
+
+  return {};
+}
+
 export function buildAnnualLeaveRows(options: {
   sheet: StaffWorkResultSheet;
   profiles: StaffAnnualLeaveProfiles;
   workResultByMonth: WorkResultByMonth;
+  today?: Date;
 }): StaffAnnualLeaveRow[] {
-  const { sheet, profiles, workResultByMonth } = options;
+  const { sheet, profiles, workResultByMonth, today = new Date() } = options;
   const currentKey = workResultMonthKey(sheet.year, sheet.month);
 
   // 입사일 빠른 순으로 전체 직원 정렬
@@ -705,6 +766,13 @@ export function buildAnnualLeaveRows(options: {
       sheet.month
     );
 
+    const {
+      milestoneAlert,
+      milestoneTargetDate,
+      milestoneDaysLeft,
+      milestoneLabel
+    } = evaluateTenureMilestone(hireDate, today);
+
     if (isNight) {
       return {
         no: idx + 1,
@@ -713,6 +781,10 @@ export function buildAnnualLeaveRows(options: {
         tenureLabel: entitlement.tenureLabel,
         stageLabel: "-",
         isNight: true,
+        milestoneAlert,
+        milestoneTargetDate,
+        milestoneDaysLeft,
+        milestoneLabel,
         accruedDays: null,
         adjustment: 0,
         priorUsedDays: null,
@@ -767,6 +839,10 @@ export function buildAnnualLeaveRows(options: {
           tenureLabel: entitlement.tenureLabel,
           stageLabel: entitlement.stageLabel,
           isNight: false,
+          milestoneAlert,
+          milestoneTargetDate,
+          milestoneDaysLeft,
+          milestoneLabel,
           accruedDays: entitlement.accruedDays,
           adjustment,
           priorUsedDays,
@@ -796,6 +872,10 @@ export function buildAnnualLeaveRows(options: {
       tenureLabel: entitlement.tenureLabel,
       stageLabel: entitlement.stageLabel,
       isNight: false,
+      milestoneAlert,
+      milestoneTargetDate,
+      milestoneDaysLeft,
+      milestoneLabel,
       accruedDays: entitlement.accruedDays,
       adjustment,
       priorUsedDays,

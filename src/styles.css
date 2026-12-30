@@ -3247,3 +3247,146 @@ button:disabled {
   margin: 3px 0 0;
   font-size: 12px;
 }
+
+/* =========================================================
+   입사 2개월 · 11개월 유색 강조 & 알림 팝업
+   ========================================================= */
+.wr-leave-row-month2 {
+  background: #e7f4ff !important;
+}
+
+.wr-leave-row-month11 {
+  background: #fff1df !important;
+}
+
+.wr-milestone-pill {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.wr-milestone-pill.month2 {
+  background: #cce7ff;
+  color: #104f86;
+}
+
+.wr-milestone-pill.month11 {
+  background: #ffd9b3;
+  color: #9a4000;
+}
+
+.wr-milestone-trigger {
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--orange-dark);
+  background: #fff3e6;
+  color: #9a4000;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.wr-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(23, 49, 67, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.wr-modal-card {
+  width: min(520px, 100%);
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+  padding: 18px 20px;
+  display: grid;
+  gap: 14px;
+}
+
+.wr-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wr-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #173143;
+}
+
+.wr-modal-title-wrap h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.wr-modal-body {
+  display: grid;
+  gap: 12px;
+}
+
+.wr-milestone-group {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+.wr-milestone-group.month2 {
+  background: #eef7ff;
+  border-color: #b7d9f7;
+}
+
+.wr-milestone-group.month11 {
+  background: #fff5ea;
+  border-color: #f3c596;
+}
+
+.wr-milestone-group h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.wr-milestone-group ul {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 6px;
+}
+
+.wr-milestone-group li {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.wr-milestone-group li span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.wr-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.wr-modal-footer button {
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-weight: 800;
+}
