@@ -1,0 +1,18 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "약제팀 월말 업무 및 일정 관리",
+        "supportEmail": "donggukpharm7992@gmail.com",
+        "authorizedRedirectUris": [
+          "https://pharmacy-work-app.firebaseapp.com/__/auth/handler",
+          "https://donggukpharm7992-star.github.io",
+          "http://localhost:5173"
+        ]
+      }
+    }
+  }
+}

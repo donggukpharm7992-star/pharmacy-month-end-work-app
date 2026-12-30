@@ -43,6 +43,15 @@ export type AuthUserSummary = {
 
 const FIREBASE_CONFIG_STORAGE_KEY = "pharmacy-app-firebase-web-config";
 
+const DEFAULT_FIREBASE_WEB_CONFIG: FirebaseWebConfig = {
+  apiKey: "AIzaSyBDnmMUtYiMZrZ_u44dHoH02Ik7ypnA4DU",
+  authDomain: "pharmacy-work-app.firebaseapp.com",
+  projectId: "pharmacy-work-app",
+  storageBucket: "pharmacy-work-app.firebasestorage.app",
+  messagingSenderId: "234753827739",
+  appId: "1:234753827739:web:07bef4973005d8a5de373e"
+};
+
 function readEnvFirebaseConfig(): FirebaseWebConfig | null {
   const apiKey = import.meta.env.VITE_FIREBASE_API_KEY as string | undefined;
   const authDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
@@ -65,15 +74,16 @@ export function getSavedFirebaseConfig(): FirebaseWebConfig | null {
   if (envCfg) return envCfg;
   try {
     const raw = window.localStorage.getItem(FIREBASE_CONFIG_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<FirebaseWebConfig>;
-    if (!parsed.apiKey || !parsed.authDomain || !parsed.projectId || !parsed.appId) {
-      return null;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<FirebaseWebConfig>;
+      if (parsed.apiKey && parsed.authDomain && parsed.projectId && parsed.appId) {
+        return parsed as FirebaseWebConfig;
+      }
     }
-    return parsed as FirebaseWebConfig;
   } catch {
-    return null;
+    // ignore storage errors
   }
+  return DEFAULT_FIREBASE_WEB_CONFIG;
 }
 
 export function saveFirebaseConfig(config: FirebaseWebConfig): void {
