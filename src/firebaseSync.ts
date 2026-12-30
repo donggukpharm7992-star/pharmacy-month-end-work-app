@@ -170,12 +170,23 @@ export function subscribeConfirmations(
   );
 }
 
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
 export async function writeConfirmationToCloud(
   confirmation: StaffWorkConfirmation
 ): Promise<boolean> {
   const fb = ensureFirebase();
   if (!fb) return false;
-  await setDoc(doc(fb.db, "workConfirmations", confirmation.id), confirmation);
+  await setDoc(
+    doc(fb.db, "workConfirmations", confirmation.id),
+    stripUndefined(confirmation)
+  );
   return true;
 }
 
@@ -204,10 +215,13 @@ export async function writeEmailMappingToCloud(
   const fb = ensureFirebase();
   if (!fb) return false;
   const emailKey = normalizeEmail(mapping.email);
-  await setDoc(doc(fb.db, "staffEmailMappings", emailKey), {
-    ...mapping,
-    email: emailKey
-  });
+  await setDoc(
+    doc(fb.db, "staffEmailMappings", emailKey),
+    stripUndefined({
+      ...mapping,
+      email: emailKey
+    })
+  );
   return true;
 }
 
@@ -243,7 +257,7 @@ export async function writePortalRequestToCloud(
 ): Promise<boolean> {
   const fb = ensureFirebase();
   if (!fb) return false;
-  await setDoc(doc(fb.db, "portalRequests", request.id), request);
+  await setDoc(doc(fb.db, "portalRequests", request.id), stripUndefined(request));
   return true;
 }
 
@@ -254,11 +268,13 @@ export async function publishWorkResultMonthToCloud(
 ): Promise<boolean> {
   const fb = ensureFirebase();
   if (!fb) return false;
+  // JSON round-trip strips any nested undefined fields before writing to Firestore
+  const cleanSheet = JSON.parse(JSON.stringify(sheet)) as StaffWorkResultSheet;
   await setDoc(doc(fb.db, "workResultMonths", monthKey), {
     monthKey,
     year: sheet.year,
     month: sheet.month,
-    sheet,
+    sheet: cleanSheet,
     updatedAt: new Date().toISOString(),
     updatedByEmail: normalizeEmail(updatedByEmail)
   });

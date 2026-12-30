@@ -3224,3 +3224,26 @@ button:disabled {
 .wr-leave-table .col-email {
   min-width: 170px;
 }
+
+.portal-kakao-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff7d6;
+  border: 1px solid #e6c656;
+  color: #5c4500;
+}
+
+.portal-kakao-banner strong {
+  display: block;
+  font-size: 13px;
+}
+
+.portal-kakao-banner p {
+  margin: 3px 0 0;
+  font-size: 12px;
+}

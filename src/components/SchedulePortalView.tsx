@@ -99,6 +99,16 @@ export function SchedulePortalView({
   const [authError, setAuthError] = useState("");
   const [selectedBindMemberId, setSelectedBindMemberId] = useState("");
   const [confirmBusyId, setConfirmBusyId] = useState("");
+  const [submittingRequest, setSubmittingRequest] = useState(false);
+
+  const isKakaoInApp =
+    typeof navigator !== "undefined" && /KAKAOTALK/i.test(navigator.userAgent);
+  const isAndroid =
+    typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+  const chromeIntentUrl =
+    typeof window !== "undefined"
+      ? `intent://${window.location.href.replace(/^https?:\/\//i, "")}#Intent;scheme=https;package=com.android.chrome;end`
+      : "";
 
   const myMapping = useMemo(
     () => findMappingByEmail(emailMappings, authUser?.email),
@@ -180,8 +190,12 @@ export function SchedulePortalView({
   const needsSwapTarget =
     requestType === "duty_swap" || requestType === "night_change";
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (firebaseReady && !authUser) {
+      setFeedback("먼저 상단에서 'Google로 로그인'을 완료해야 관리자에게 자동 전송됩니다.");
+      return;
+    }
     const trimmedName = requesterName.trim();
     if (!trimmedName) {
       setFeedback("신청자 이름을 선택하거나 입력해 주세요.");
@@ -202,12 +216,19 @@ export function SchedulePortalView({
       createdAt: new Date().toISOString()
     };
 
-    onSubmitRequest(req);
-    setReason("");
-    setSwapTargetName("");
-    setFeedback(
-      `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 등록되었습니다. 관리자 승인 후 근무 결과표에 자동 반영됩니다.`
-    );
+    setSubmittingRequest(true);
+    try {
+      await Promise.resolve(onSubmitRequest(req));
+      setReason("");
+      setSwapTargetName("");
+      setFeedback(
+        `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 관리자 화면으로 실시간 전송되었습니다.`
+      );
+    } catch {
+      setFeedback("신청 전송 중 오류가 발생했습니다. 로그인 상태를 확인 후 다시 시도해 주세요.");
+    } finally {
+      setSubmittingRequest(false);
+    }
   }
 
   async function handleCopyCode(req: ScheduleChangeRequest) {
@@ -257,6 +278,23 @@ export function SchedulePortalView({
       </header>
 
       <section className="panel portal-auth-bar">
+        {isKakaoInApp && (
+          <div className="portal-kakao-banner">
+            <div>
+              <strong>카카오톡 안에서는 Google 로그인이 제한됩니다</strong>
+              <p>
+                {isAndroid
+                  ? "아래 버튼을 눌러 크롬으로 열면 Google 로그인 후 자동 전송·본인 확인이 가능합니다."
+                  : "우측 하단 ⋮ (또는 공유 버튼) → 'Safari/다른 브라우저로 열기'를 눌러 접속해 주세요."}
+              </p>
+            </div>
+            {isAndroid && (
+              <a href={chromeIntentUrl} className="wr-portal-link-btn">
+                크롬(Chrome)으로 열기
+              </a>
+            )}
+          </div>
+        )}
         {!firebaseReady ? (
           <div className="portal-auth-info">
             <UserCheck size={18} />
@@ -445,8 +483,17 @@ export function SchedulePortalView({
               />
             </label>
 
-            <button type="submit" className="wr-primary-btn portal-submit-btn">
-              <Send size={15} /> 신청 등록 (관리자 승인 요청)
+            <button
+              type="submit"
+              className="wr-primary-btn portal-submit-btn"
+              disabled={submittingRequest || (firebaseReady && !authUser)}
+            >
+              <Send size={15} />{" "}
+              {submittingRequest
+                ? "관리자에게 전송 중..."
+                : firebaseReady && !authUser
+                  ? "상단에서 Google 로그인 후 신청 가능"
+                  : "신청 등록 (관리자 화면에 자동 전송)"}
             </button>
           </form>
 
@@ -485,12 +532,11 @@ export function SchedulePortalView({
                             ? "승인 완료"
                             : "반려"}
                       </span>
-                      {req.status === "pending" && (
+                      {!firebaseReady && req.status === "pending" && (
                         <button
                           type="button"
                           className="quiet portal-copy-btn"
                           onClick={() => handleCopyCode(req)}
-                          title="다른 기기에서 신청한 경우 코드를 복사해 관리자에게 전달하세요"
                         >
                           <Copy size={13} /> 코드 복사
                         </button>

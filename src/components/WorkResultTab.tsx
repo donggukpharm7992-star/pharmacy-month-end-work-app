@@ -446,14 +446,16 @@ export function WorkResultTab({
           <button type="button" className="quiet" onClick={handleCopyPortalLink}>
             <Copy size={15} /> 링크 복사
           </button>
-          <button
-            type="button"
-            className="quiet"
-            disabled={isViewerMode}
-            onClick={handleImportTransferCode}
-          >
-            <ClipboardPaste size={15} /> 신청 코드 가져오기
-          </button>
+          {!firebaseReady && (
+            <button
+              type="button"
+              className="quiet"
+              disabled={isViewerMode}
+              onClick={handleImportTransferCode}
+            >
+              <ClipboardPaste size={15} /> 신청 코드 가져오기
+            </button>
+          )}
         </div>
       </section>
 
@@ -621,14 +623,20 @@ export function WorkResultTab({
         </>
       ) : (
         <>
-          {staffMonthRequests.length > 0 && (
-            <section className="panel wr-approval-panel no-print">
-              <div className="wr-approval-head">
-                <h3>
-                  직원 변경·휴가·당직·신입교육 승인 관리 (대기 {staffPendingCount}건 / 전체{" "}
-                  {staffMonthRequests.length}건)
-                </h3>
-              </div>
+          <section className="panel wr-approval-panel no-print">
+            <div className="wr-approval-head">
+              <h3>
+                직원 변경·휴가·당직·신입교육 승인 관리 (대기 {staffPendingCount}건 / 전체{" "}
+                {staffMonthRequests.length}건)
+              </h3>
+            </div>
+            {staffMonthRequests.length === 0 ? (
+              <p className="portal-empty">
+                {firebaseReady && authUser
+                  ? "실시간 연동 중 · 직원이 공유 링크에서 Google 로그인 후 휴가·당직을 신청하면 코드 전달 없이 이곳에 바로 표시됩니다."
+                  : "이번 달 접수된 직원 신청 내역이 없습니다."}
+              </p>
+            ) : (
               <ul className="wr-approval-list">
                 {staffMonthRequests.map((req) => (
                   <li key={req.id} className={`portal-req-item status-${req.status}`}>
@@ -676,8 +684,8 @@ export function WorkResultTab({
                   </li>
                 ))}
               </ul>
-            </section>
-          )}
+            )}
+          </section>
           <div className="panel work-result-toolbar no-print">
             <div className="work-result-toolbar-head">
               <div>

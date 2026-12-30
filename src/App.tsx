@@ -1049,10 +1049,10 @@ export default function App() {
     );
   }, [authUser, currentWorkResultMonthKey, firebaseReady, isPortalMode]);
 
-  function handleSubmitPortalRequest(request: ScheduleChangeRequest) {
+  async function handleSubmitPortalRequest(request: ScheduleChangeRequest) {
     setPortalRequests((current) => [request, ...current]);
     if (firebaseReady && authUser) {
-      void writePortalRequestToCloud({
+      await writePortalRequestToCloud({
         ...request,
         createdByEmail: authUser.email,
         createdByUid: authUser.uid
