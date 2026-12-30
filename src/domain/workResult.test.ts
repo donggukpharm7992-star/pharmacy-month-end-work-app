@@ -5,13 +5,14 @@ import {
   buildStaffWorkResultSheet,
   calculateAnnualLeaveEntitlement,
   calculateNightSettlement,
+  DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES,
+  resolveNightPrevCarryoverChain,
   staffMemberId,
   workResultCellKey
 } from "./workResult";
 
 describe("calculateNightSettlement", () => {
   it("matches the hospital night staff settlement formula (11h per N + prev carryover, ceil / 8)", () => {
-    // 2025년 1월 이율경: N 16일 -> 176h, 전월이월 -7 -> 합계 169 -> ceil(169/8) = 22일, 부족 -7
     expect(calculateNightSettlement(16, -7, 0)).toEqual({
       nightCount: 16,
       workHours: 176,
@@ -22,7 +23,6 @@ describe("calculateNightSettlement", () => {
       shortageHours: -7
     });
 
-    // 2025년 2월 이율경: N 11일 -> 121h, 전월이월 -7 -> 합계 114 -> ceil(114/8) = 15일, 부족 -6
     expect(calculateNightSettlement(11, -7, 0)).toEqual({
       nightCount: 11,
       workHours: 121,
@@ -33,7 +33,6 @@ describe("calculateNightSettlement", () => {
       shortageHours: -6
     });
 
-    // 2025년 2월 채송아: N 1일 -> 11h, 연장 24h -> 합계 35 -> ceil(35/8) = 5일, 부족 -5
     expect(calculateNightSettlement(1, 0, 24)).toEqual({
       nightCount: 1,
       workHours: 11,
@@ -44,7 +43,6 @@ describe("calculateNightSettlement", () => {
       shortageHours: -5
     });
 
-    // 2025년 3월 채송아: N 15일 -> 165h, 전월이월 -5 -> 합계 160 -> ceil(160/8) = 20일, 부족 0
     expect(calculateNightSettlement(15, -5, 0)).toEqual({
       nightCount: 15,
       workHours: 165,
@@ -59,73 +57,164 @@ describe("calculateNightSettlement", () => {
 
 describe("calculateAnnualLeaveEntitlement", () => {
   it("accrues 1 day per completed month under 1 year, then 15 days at 1 year (26 total over 2 years)", () => {
-    // 입사 2025-03-10 -> 2025-03말: 0개월 -> 0개
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2025, 3).accruedDays).toBe(0);
-    // 2025-04말: 1개월 -> 1개
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2025, 4).accruedDays).toBe(1);
-    // 2026-02말: 11개월 -> 11개
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2026, 2).accruedDays).toBe(11);
-    // 2026-03말: 만 1년(12개월) -> 11 + 15 = 26개
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2026, 3).accruedDays).toBe(26);
-    // 2027-02말: 23개월(2년 이내) -> 26개
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2027, 2).accruedDays).toBe(26);
-    // 2027-03말: 만 2년(24개월, 3년차 시작) -> 15개
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2027, 3).accruedDays).toBe(15);
-    // 2028-03말: 만 3년(36개월, 4년차 시작) -> 16개
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2028, 3).accruedDays).toBe(16);
   });
 });
 
-describe("buildStaffWorkResultSheet and buildAnnualLeaveRows", () => {
-  it("links night staff and day staff from schedule, applies edits, and deducts annual/half leave", () => {
-    const schedule = buildMonthSchedule(2026, 9, {
+describe("buildStaffWorkResultSheet, annual leave baseline, sorting, and carryover chaining", () => {
+  it("uses o/off/HD/N codes, sorts by earliest hire date, leaves N annual leave blank, and applies Nov baseline", () => {
+    const schedule = buildMonthSchedule(2026, 12, {
       nightStaffPositions: defaultNightStaffPositions,
-      weekendStaff: defaultWeekendStaff
+      weekendStaff: ["김동희", "박종연", "김지은", "김지현", "송현우", "김서훈", "박현미", "황경은"]
     });
 
-    const targetDayStaffId = staffMemberId("D", defaultWeekendStaff[0]);
+    const kimSeohoonId = staffMemberId("D", "김서훈");
+    const songHyunwooId = staffMemberId("D", "송현우");
+    const kimJieunId = staffMemberId("D", "김지은");
+
     const sheet = buildStaffWorkResultSheet({
       schedule,
       scheduleCellEdits: {},
       nightStaffPositions: defaultNightStaffPositions,
-      weekendStaff: defaultWeekendStaff,
+      weekendStaff: ["김동희", "박종연", "김지은", "김지현", "송현우", "김서훈", "박현미", "황경은"],
       monthEdits: {
         cells: {
-          [workResultCellKey(targetDayStaffId, 1)]: "연",
-          [workResultCellKey(targetDayStaffId, 2)]: "반"
+          [workResultCellKey(kimSeohoonId, 1)]: "연",
+          [workResultCellKey(kimSeohoonId, 2)]: "반"
         },
         nightOverrides: {}
-      }
+      },
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES
     });
 
-    expect(sheet.rows.filter((r) => r.member.role === "N").length).toBe(6);
-    expect(sheet.rows.filter((r) => r.member.role === "D").length).toBe(defaultWeekendStaff.length);
+    // D 그룹 내 입사일 가장 빠른 김서훈(2025-04-01)이 첫 번째 D 직원이어야 함
+    const dayRows = sheet.rows.filter((r) => r.member.role === "D");
+    expect(dayRows[0].member.name).toBe("김서훈");
+    expect(dayRows[dayRows.length - 1].member.name).toBe("황경은");
 
-    const dayRow = sheet.rows.find((r) => r.member.id === targetDayStaffId)!;
-    expect(dayRow.summary.annual).toBe(1);
-    expect(dayRow.summary.half).toBe(1);
-    expect(dayRow.summary.total).toBe(30);
+    // 평일 근무는 소문자 o 표기
+    const weekdaySample = dayRows[1].days.find((code) => code === "o");
+    expect(weekdaySample).toBe("o");
 
     const leaveRows = buildAnnualLeaveRows({
       sheet,
-      profiles: {
-        [targetDayStaffId]: { hireDate: "2025-08-01", adjustment: 0 }
-      },
-      workResultByMonth: {
-        "2026-08": {
-          cells: {
-            [workResultCellKey(targetDayStaffId, 3)]: "연",
-            [workResultCellKey(targetDayStaffId, 4)]: "연"
-          },
-          nightOverrides: {}
-        }
-      }
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES,
+      workResultByMonth: {}
     });
 
-    const targetLeave = leaveRows.find((r) => r.member.id === targetDayStaffId)!;
-    expect(targetLeave.accruedDays).toBe(26);
-    expect(targetLeave.priorUsedDays).toBe(2);
-    expect(targetLeave.currentMonthUsedDays).toBe(1.5);
-    expect(targetLeave.remainingDays).toBe(22.5);
+    // 전체 연차 현황도 입사일 빠른 순 (김서훈 2025-04-01 -> 고우리 2025-07-02 -> ...)
+    expect(leaveRows[0].member.name).toBe("김서훈");
+    expect(leaveRows[1].member.name).toBe("고우리");
+
+    // N(나이트) 직원은 연차 수치 미표시(null)
+    expect(leaveRows[1].isNight).toBe(true);
+    expect(leaveRows[1].remainingDays).toBeNull();
+
+    // 김서훈(2025-04-01): 11월 잔여 12.0, 12월 추가발생 0, 12월 사용 1.5 -> 잔여 10.5
+    const kimSeohoonLeave = leaveRows.find((r) => r.member.id === kimSeohoonId)!;
+    expect(kimSeohoonLeave.currentMonthUsedDays).toBe(1.5);
+    expect(kimSeohoonLeave.remainingDays).toBe(10.5);
+
+    // 송현우(2025-12-19): 11월 잔여 3.0, 12월 만1년(+15 발생), 12월 사용 0 -> 잔여 18.0
+    const songLeave = leaveRows.find((r) => r.member.id === songHyunwooId)!;
+    expect(songLeave.accruedDays).toBe(26);
+    expect(songLeave.remainingDays).toBe(18);
+
+    // 김지은(2026-06-26): 11월 잔여 2.0, 12월 1개월 추가(+1 발생), 12월 사용 0 -> 잔여 3.0
+    const jieunLeave = leaveRows.find((r) => r.member.id === kimJieunId)!;
+    expect(jieunLeave.accruedDays).toBe(6);
+    expect(jieunLeave.remainingDays).toBe(3);
+  });
+
+  it("chains night shortage hours automatically from Nov 2026 -> Dec 2026 -> Jan 2027", () => {
+    const buildForMonth = (y: number, m: number) =>
+      buildMonthSchedule(y, m, {
+        nightStaffPositions: defaultNightStaffPositions,
+        weekendStaff: defaultWeekendStaff
+      });
+
+    const decCarryovers = resolveNightPrevCarryoverChain({
+      targetYear: 2026,
+      targetMonth: 12,
+      buildScheduleForMonth: buildForMonth,
+      scheduleCellEdits: {},
+      nightStaffPositions: defaultNightStaffPositions,
+      weekendStaff: defaultWeekendStaff,
+      workResultByMonth: {},
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES
+    });
+
+    // 2026-11 마감 부족시간이 2026-12 전월이월로 바로 연결됨
+    expect(decCarryovers["N:고우리"]).toBe(-1);
+    expect(decCarryovers["N:이현주"]).toBe(-4);
+    expect(decCarryovers["N:이율경"]).toBe(-3);
+
+    const decSheet = buildStaffWorkResultSheet({
+      schedule: buildForMonth(2026, 12),
+      scheduleCellEdits: {},
+      nightStaffPositions: defaultNightStaffPositions,
+      weekendStaff: defaultWeekendStaff,
+      prevCarryoverByMemberId: decCarryovers,
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES
+    });
+
+    const janCarryovers = resolveNightPrevCarryoverChain({
+      targetYear: 2027,
+      targetMonth: 1,
+      buildScheduleForMonth: buildForMonth,
+      scheduleCellEdits: {},
+      nightStaffPositions: defaultNightStaffPositions,
+      weekendStaff: defaultWeekendStaff,
+      workResultByMonth: {},
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES
+    });
+
+    const gowooriDecShortage = decSheet.rows.find((r) => r.member.id === "N:고우리")!.nightSettlement!
+      .shortageHours;
+    expect(janCarryovers["N:고우리"]).toBe(gowooriDecShortage);
+  });
+
+  it("places newly added staff at the bottom and marks days before hireDate as off", () => {
+    const weekendWithNew = ["김서훈", "신규직원"];
+    const schedule = buildMonthSchedule(2026, 12, {
+      nightStaffPositions: defaultNightStaffPositions,
+      weekendStaff: weekendWithNew
+    });
+
+    const newMemberId = staffMemberId("D", "신규직원");
+    const profiles = {
+      ...DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES,
+      [newMemberId]: { hireDate: "2026-12-15" }
+    };
+
+    const sheet = buildStaffWorkResultSheet({
+      schedule,
+      scheduleCellEdits: {},
+      nightStaffPositions: defaultNightStaffPositions,
+      weekendStaff: weekendWithNew,
+      profiles
+    });
+
+    const newRow = sheet.rows.find((r) => r.member.id === newMemberId)!;
+    // 1일~14일은 모두 off
+    for (let d = 0; d < 14; d += 1) {
+      expect(newRow.days[d]).toBe("off");
+    }
+    // 2026-12-15(화)부터 평일 근무 'o'
+    expect(newRow.days[14]).toBe("o");
+
+    const leaveRows = buildAnnualLeaveRows({
+      sheet,
+      profiles,
+      workResultByMonth: {}
+    });
+    const datedLeaveRows = leaveRows.filter((r) => r.hireDate !== "");
+    expect(datedLeaveRows[datedLeaveRows.length - 1].member.name).toBe("신규직원");
   });
 });

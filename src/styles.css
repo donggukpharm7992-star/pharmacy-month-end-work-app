@@ -2774,3 +2774,297 @@ button:disabled {
     padding: 4px 3px !important;
   }
 }
+
+.wr-date-missing {
+  border-color: var(--orange) !important;
+  background: #fff7f1 !important;
+}
+
+.wr-leave-row-night {
+  background: #fafbfc;
+}
+
+/* =========================================================
+   월별 신청 링크 바 · 승인 관리 · 신청 포털 화면
+   ========================================================= */
+.wr-pending-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--orange-dark);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.wr-portal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #f5f9fc;
+  border-color: #b7cad8;
+}
+
+.wr-portal-bar-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  color: #173143;
+}
+
+.wr-portal-bar-info p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.wr-portal-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wr-portal-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: #1f4e70;
+  color: #ffffff;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.wr-portal-link-btn:hover {
+  background: #163a54;
+}
+
+.wr-approval-panel {
+  display: grid;
+  gap: 10px;
+  border-color: #ecc09d;
+  background: #fffaf6;
+}
+
+.wr-approval-head h3 {
+  margin: 0;
+  font-size: 15px;
+  color: #8f3d00;
+}
+
+.wr-approval-list,
+.portal-request-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.portal-req-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+}
+
+.portal-req-item.status-approved {
+  background: #f3faf5;
+  border-color: #b7dfc2;
+}
+
+.portal-req-item.status-rejected {
+  background: #fafafa;
+  opacity: 0.72;
+}
+
+.portal-req-main {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.portal-req-main small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.portal-req-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wr-approve-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid #1e7a46;
+  background: #248f52;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.portal-status-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.portal-status-pill.pending {
+  background: #fff1e4;
+  color: #b44f00;
+}
+
+.portal-status-pill.approved {
+  background: #e3f6e8;
+  color: #176938;
+}
+
+.portal-status-pill.rejected {
+  background: #f1f3f5;
+  color: #66727a;
+}
+
+.portal-shell {
+  min-height: 100vh;
+  padding: 20px;
+  background: #eceff1;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.portal-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+}
+
+.portal-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.portal-brand h1 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.portal-brand p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.portal-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.portal-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .portal-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.portal-form-panel h2,
+.portal-request-list h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+.portal-form {
+  display: grid;
+  gap: 10px;
+}
+
+.portal-field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.portal-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.portal-form input,
+.portal-form select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #c9d3da;
+  border-radius: 7px;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.portal-submit-btn {
+  min-height: 40px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.portal-request-list {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.portal-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.portal-copy-btn {
+  min-height: 28px !important;
+  padding: 0 8px !important;
+  font-size: 11px !important;
+}

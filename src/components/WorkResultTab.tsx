@@ -1,17 +1,30 @@
 import {
+  Check,
   CheckCircle2,
+  ClipboardPaste,
+  Copy,
   Download,
   Edit3,
+  ExternalLink,
   FolderOutput,
+  Link2,
   Printer,
-  RotateCcw
+  RotateCcw,
+  X
 } from "lucide-react";
 import { useState } from "react";
 import { MonthSchedule } from "../domain/schedule";
 import {
+  buildMonthlyPortalUrl,
+  decodeRequestTransferCode,
+  PORTAL_REQUEST_TYPE_LABELS,
+  ScheduleChangeRequest
+} from "../domain/schedulePortal";
+import {
   ATTENDANCE_CODE_OPTIONS,
   AttendanceCode,
   MonthWorkResultEdits,
+  ROLE_LABELS,
   StaffAnnualLeaveProfiles,
   StaffAnnualLeaveRow,
   StaffWorkResultSheet,
@@ -42,6 +55,12 @@ type WorkResultTabProps = {
   ) => void;
   printTarget: WorkResultPrintTarget | null;
   onPrintWorkResult: (target: WorkResultPrintTarget) => void;
+  portalRequests: ScheduleChangeRequest[];
+  onApproveRequest: (request: ScheduleChangeRequest) => void;
+  onRejectRequest: (requestId: string) => void;
+  onImportRequest: (request: ScheduleChangeRequest) => void;
+  pharmacistFinalized: boolean;
+  onTogglePharmacistFinalized: (next: boolean) => void;
 };
 
 function attendanceCellClass(code: AttendanceCode, isHolidayOrSun: boolean, isSat: boolean): string {
@@ -56,7 +75,8 @@ function attendanceCellClass(code: AttendanceCode, isHolidayOrSun: boolean, isSa
   return parts.join(" ");
 }
 
-function formatLeaveNumber(value: number): string {
+function formatLeaveNumber(value: number | null): string {
+  if (value === null) return "";
   if (Number.isInteger(value)) return String(value);
   return value.toFixed(1);
 }
@@ -70,13 +90,59 @@ export function WorkResultTab({
   leaveProfiles,
   onUpdateLeaveProfiles,
   printTarget,
-  onPrintWorkResult
+  onPrintWorkResult,
+  portalRequests,
+  onApproveRequest,
+  onRejectRequest,
+  onImportRequest,
+  pharmacistFinalized,
+  onTogglePharmacistFinalized
 }: WorkResultTabProps) {
   const [subTab, setSubTab] = useState<WorkResultSubTab>("staff");
   const [savingFolder, setSavingFolder] = useState(false);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [connectedFolderName, setConnectedFolderName] = useState("");
+
+  const portalUrl = buildMonthlyPortalUrl(window.location.href, sheet.year, sheet.month);
+  const currentMonthKey = `${sheet.year}-${String(sheet.month).padStart(2, "0")}`;
+  const staffMonthRequests = portalRequests.filter(
+    (r) => r.monthKey === currentMonthKey && r.group === "staff"
+  );
+  const staffPendingCount = staffMonthRequests.filter((r) => r.status === "pending").length;
+  const pharmacistMonthRequests = portalRequests.filter(
+    (r) => r.monthKey === currentMonthKey && r.group === "pharmacist"
+  );
+  const pharmacistPendingCount = pharmacistMonthRequests.filter(
+    (r) => r.status === "pending"
+  ).length;
+
+  async function handleCopyPortalLink() {
+    try {
+      await navigator.clipboard.writeText(portalUrl);
+      setStatusMessage(
+        `${sheet.year}년 ${sheet.month}월 근무표 신청 링크를 복사했습니다. 직원·약사에게 공유해 주세요.`
+      );
+    } catch {
+      window.prompt("아래 월별 신청 링크를 복사해 공유하세요.", portalUrl);
+    }
+  }
+
+  function handleImportTransferCode() {
+    const raw = window.prompt(
+      "직원/약사가 전달한 신청 코드를 붙여넣어 주세요."
+    );
+    if (!raw) return;
+    const decoded = decodeRequestTransferCode(raw);
+    if (!decoded) {
+      setStatusMessage("유효하지 않은 신청 코드입니다. 다시 확인해 주세요.");
+      return;
+    }
+    onImportRequest(decoded);
+    setStatusMessage(
+      `${decoded.requesterName}님의 "${PORTAL_REQUEST_TYPE_LABELS[decoded.requestType]}" 신청을 가져왔습니다. 승인 버튼을 누르면 결과표에 반영됩니다.`
+    );
+  }
 
   const isFinalized = sheet.finalized;
   const isReadOnly = isViewerMode || isFinalized;
@@ -234,6 +300,9 @@ export function WorkResultTab({
           onClick={() => setSubTab("staff")}
         >
           직원 근무 결과표
+          {staffPendingCount > 0 && (
+            <span className="wr-pending-dot">{staffPendingCount}</span>
+          )}
         </button>
         <button
           type="button"
@@ -241,27 +310,270 @@ export function WorkResultTab({
           onClick={() => setSubTab("pharmacist")}
         >
           약사 근무 결과표
+          {pharmacistPendingCount > 0 && (
+            <span className="wr-pending-dot">{pharmacistPendingCount}</span>
+          )}
         </button>
       </div>
 
+      {/* 월별 근무표 신청 링크 연결 바 (직원·약사 공통) */}
+      <section className="panel wr-portal-bar no-print">
+        <div className="wr-portal-bar-info">
+          <div className="wr-portal-bar-title">
+            <Link2 size={16} />
+            <strong>
+              {sheet.year}년 {sheet.month}월 근무표 변경 · 휴가 · 당직 신청 링크
+            </strong>
+          </div>
+          <p>
+            매월 선택된 월의 근무표와 자동 연동됩니다. 직원·약사가 링크에서 휴가·당직·신입 교육을
+            입력하면 관리자 승인 후 근무 결과표에 바로 반영됩니다.
+          </p>
+        </div>
+        <div className="wr-portal-bar-actions">
+          <a
+            href={portalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="wr-portal-link-btn"
+          >
+            <ExternalLink size={15} /> 월별 신청 링크 열기
+          </a>
+          <button type="button" className="quiet" onClick={handleCopyPortalLink}>
+            <Copy size={15} /> 링크 복사
+          </button>
+          <button
+            type="button"
+            className="quiet"
+            disabled={isViewerMode}
+            onClick={handleImportTransferCode}
+          >
+            <ClipboardPaste size={15} /> 신청 코드 가져오기
+          </button>
+        </div>
+      </section>
+
       {subTab === "pharmacist" ? (
-        <section className="panel work-result-placeholder">
-          <div className="section-title">
-            <h2>약사 근무 결과표</h2>
-            <p>
-              약사 근무 결과표는 추후 메인 프로그램과 연동되는 기준으로 구현할 예정입니다.
-            </p>
-          </div>
-          <div className="placeholder-box">
-            <strong>메인 프로그램 연동 준비 중</strong>
-            <p>
-              현재는 <strong>직원 근무 결과표</strong> 및 <strong>직원 연차 현황</strong> 기능을
-              먼저 사용하실 수 있습니다. 메인 프로그램 연동 양식 확정 시 이 탭에 추가됩니다.
-            </p>
-          </div>
-        </section>
+        <>
+          <section className="panel work-result-toolbar no-print">
+            <div className="work-result-toolbar-head">
+              <div>
+                <div className="work-result-status-row">
+                  <h2>
+                    {sheet.year}년 {String(sheet.month).padStart(2, "0")}월 약사 근무 결과표
+                  </h2>
+                  <span
+                    className={`wr-badge ${pharmacistFinalized ? "finalized" : "editing"}`}
+                  >
+                    {pharmacistFinalized ? "최종본 저장 완료" : "메인 프로그램 연동 준비 · 사전 승인 가능"}
+                  </span>
+                </div>
+                <p className="work-result-subtitle">
+                  약사 근무 결과표는 추후 메인 프로그램 연동 예정이며, 월별 신청 링크를 통한 당직·휴가
+                  승인 및 최종본 확정 기능은 미리 사용하실 수 있습니다.
+                </p>
+              </div>
+              <div className="work-result-actions">
+                {!pharmacistFinalized ? (
+                  <button
+                    type="button"
+                    className="wr-primary-btn"
+                    disabled={isViewerMode}
+                    onClick={() => onTogglePharmacistFinalized(true)}
+                  >
+                    <CheckCircle2 size={16} /> 수정 완료 (최종본 저장)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={isViewerMode}
+                    onClick={() => onTogglePharmacistFinalized(false)}
+                  >
+                    <Edit3 size={15} /> 다시 수정하기
+                  </button>
+                )}
+                <button type="button" onClick={() => onPrintWorkResult("result")}>
+                  <Printer size={15} /> 약사 결과표 인쇄
+                </button>
+              </div>
+            </div>
+
+            {statusMessage && (
+              <p className="wr-status-message" role="status">
+                {statusMessage}
+              </p>
+            )}
+          </section>
+
+          <section className="panel wr-approval-panel no-print">
+            <div className="wr-approval-head">
+              <h3>
+                약사 변경·당직·휴가 승인 관리 (대기 {pharmacistPendingCount}건 / 전체{" "}
+                {pharmacistMonthRequests.length}건)
+              </h3>
+            </div>
+            {pharmacistMonthRequests.length === 0 ? (
+              <p className="portal-empty">
+                이번 달 약사 신청 내역이 없습니다. 상단 &lsquo;월별 신청 링크 열기&rsquo;에서 당직이나
+                휴가를 입력할 수 있습니다.
+              </p>
+            ) : (
+              <ul className="wr-approval-list">
+                {pharmacistMonthRequests.map((req) => (
+                  <li key={req.id} className={`portal-req-item status-${req.status}`}>
+                    <div className="portal-req-main">
+                      <strong>{req.requesterName}</strong>
+                      <span>
+                        {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
+                        {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
+                      </span>
+                      {req.reason && <small>{req.reason}</small>}
+                    </div>
+                    <div className="portal-req-meta">
+                      {req.status === "pending" ? (
+                        <>
+                          <button
+                            type="button"
+                            className="wr-approve-btn"
+                            disabled={isViewerMode}
+                            onClick={() => {
+                              onApproveRequest(req);
+                              setStatusMessage(
+                                `${req.requesterName}님의 ${req.dateKey} 신청을 승인하여 약사 근무 결과표에 반영했습니다.`
+                              );
+                            }}
+                          >
+                            <Check size={14} /> 승인 (즉시 반영)
+                          </button>
+                          <button
+                            type="button"
+                            className="quiet"
+                            disabled={isViewerMode}
+                            onClick={() => onRejectRequest(req.id)}
+                          >
+                            <X size={14} /> 반려
+                          </button>
+                        </>
+                      ) : (
+                        <span className={`portal-status-pill ${req.status}`}>
+                          {req.status === "approved" ? "승인·반영 완료" : "반려됨"}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="panel print-page wr-leave-sheet">
+            <div className="wr-sheet-header">
+              <div className="wr-sheet-dept">부서명 : 약제팀</div>
+              <h3 className="wr-sheet-title">
+                {sheet.year}년 {sheet.month}월 약사 근무 변경·당직 승인 내역 (메인 프로그램 연동 예정)
+              </h3>
+              <div className="wr-sheet-hr">
+                <div>상태 : {pharmacistFinalized ? "최종본 확정" : "작성 중"}</div>
+              </div>
+            </div>
+            <div className="wr-table-scroll">
+              <table className="wr-leave-table">
+                <thead>
+                  <tr>
+                    <th>NO</th>
+                    <th>날짜</th>
+                    <th>약사명</th>
+                    <th>구분</th>
+                    <th>교대 대상</th>
+                    <th>사유 / 메모</th>
+                    <th>승인 상태</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pharmacistMonthRequests.filter((r) => r.status === "approved").length === 0 ? (
+                    <tr>
+                      <td colSpan={7}>승인 반영된 약사 변경 내역이 아직 없습니다.</td>
+                    </tr>
+                  ) : (
+                    pharmacistMonthRequests
+                      .filter((r) => r.status === "approved")
+                      .map((req, idx) => (
+                        <tr key={req.id}>
+                          <td>{idx + 1}</td>
+                          <td>{req.dateKey}</td>
+                          <td className="bold">{req.requesterName}</td>
+                          <td>{PORTAL_REQUEST_TYPE_LABELS[req.requestType]}</td>
+                          <td>{req.swapTargetName || "-"}</td>
+                          <td>{req.reason || "-"}</td>
+                          <td>승인 완료</td>
+                        </tr>
+                      ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
       ) : (
         <>
+          {staffMonthRequests.length > 0 && (
+            <section className="panel wr-approval-panel no-print">
+              <div className="wr-approval-head">
+                <h3>
+                  직원 변경·휴가·당직·신입교육 승인 관리 (대기 {staffPendingCount}건 / 전체{" "}
+                  {staffMonthRequests.length}건)
+                </h3>
+              </div>
+              <ul className="wr-approval-list">
+                {staffMonthRequests.map((req) => (
+                  <li key={req.id} className={`portal-req-item status-${req.status}`}>
+                    <div className="portal-req-main">
+                      <strong>
+                        [{req.staffRole === "N" ? "N 나이트" : "D 데이"}] {req.requesterName}
+                      </strong>
+                      <span>
+                        {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
+                        {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
+                      </span>
+                      {req.reason && <small>{req.reason}</small>}
+                    </div>
+                    <div className="portal-req-meta">
+                      {req.status === "pending" ? (
+                        <>
+                          <button
+                            type="button"
+                            className="wr-approve-btn"
+                            disabled={isViewerMode}
+                            onClick={() => {
+                              onApproveRequest(req);
+                              setStatusMessage(
+                                `${req.requesterName}님의 ${req.dateKey} "${PORTAL_REQUEST_TYPE_LABELS[req.requestType]}" 신청을 승인하여 근무 결과표·연차 현황에 즉시 반영했습니다.`
+                              );
+                            }}
+                          >
+                            <Check size={14} /> 승인 (결과표 반영)
+                          </button>
+                          <button
+                            type="button"
+                            className="quiet"
+                            disabled={isViewerMode}
+                            onClick={() => onRejectRequest(req.id)}
+                          >
+                            <X size={14} /> 반려
+                          </button>
+                        </>
+                      ) : (
+                        <span className={`portal-status-pill ${req.status}`}>
+                          {req.status === "approved" ? "승인·반영 완료" : "반려됨"}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <div className="panel work-result-toolbar no-print">
             <div className="work-result-toolbar-head">
               <div>
@@ -377,16 +689,19 @@ export function WorkResultTab({
 
             <div className="wr-code-legend">
               <span>
-                <strong>입력 코드:</strong>
+                <strong>구분:</strong> <code>N</code> 나이트 · <code>D</code> 데이
               </span>
               <span>
-                <code>O</code> 평일근무
+                <strong>근태 코드:</strong>
               </span>
               <span>
-                <code>off</code> 휴무
+                <code>o</code> 근무
               </span>
               <span>
-                <code>HD</code> 주말/휴일당직
+                <code>HD</code> 당직
+              </span>
+              <span>
+                <code>off</code> 휴무(근무 안하는 날)
               </span>
               <span>
                 <code>N</code> 나이트(11시간)
@@ -693,9 +1008,10 @@ export function WorkResultTab({
             </div>
 
             <p className="wr-leave-rule-banner">
-              <strong>연차 산정 기준:</strong> 입사 후 1개월 경과마다 1개 발생(1년 미만 최대 11개) ·
-              만 1년 경과 시 15개 발생(2년 근무 기간 총 26개) · 당월 근무결과표의 <code>연</code>
-              (1일) / <code>반</code>(0.5일) 자동 반영
+              <strong>연차 산정 기준:</strong> 입사일 빠른 순 정렬 · 1년 미만 월 1개 발생(총 11개) ·
+              만 1년 경과 시 15개 추가 발생(2년 만료 시점까지 총 26개) ·{" "}
+              <strong>N(나이트) 직원은 연차 미표기</strong> · 근무표에 새 직원 추가 시 하단에 자동
+              표시되며 입사일(근무 시작일) 지정 시 이전 날짜는 <code>off</code>로 자동 반영됩니다.
             </p>
 
             <div className="wr-table-scroll">
@@ -703,9 +1019,9 @@ export function WorkResultTab({
                 <thead>
                   <tr>
                     <th className="col-no">NO</th>
-                    <th className="col-role">구분</th>
+                    <th className="col-role">근무 구분</th>
                     <th className="col-name">이 름</th>
-                    <th className="col-hire">입사일</th>
+                    <th className="col-hire">입사일 (근무 시작일)</th>
                     <th>근속기간</th>
                     <th>연차 발생 기준</th>
                     <th>발생 연차</th>
@@ -720,9 +1036,9 @@ export function WorkResultTab({
                   {leaveRows.map((item) => {
                     const profile = leaveProfiles[item.member.id];
                     return (
-                      <tr key={item.member.id}>
+                      <tr key={item.member.id} className={item.isNight ? "wr-leave-row-night" : ""}>
                         <td className="col-no">{item.no}</td>
-                        <td className="col-role">{item.member.role}</td>
+                        <td className="col-role">{ROLE_LABELS[item.member.role]}</td>
                         <td className="col-name">{item.member.name}</td>
                         <td className="col-hire">
                           {isReadOnly ? (
@@ -730,7 +1046,7 @@ export function WorkResultTab({
                           ) : (
                             <input
                               type="date"
-                              className="wr-date-input"
+                              className={`wr-date-input ${!item.hireDate ? "wr-date-missing" : ""}`}
                               value={profile?.hireDate ?? ""}
                               aria-label={`${item.member.name} 입사일`}
                               onChange={(e) =>
@@ -742,10 +1058,14 @@ export function WorkResultTab({
                           )}
                         </td>
                         <td>{item.tenureLabel}</td>
-                        <td className="col-stage">{item.stageLabel}</td>
-                        <td className="bold">{formatLeaveNumber(item.accruedDays)}</td>
+                        <td className="col-stage">{item.isNight ? "" : item.stageLabel}</td>
+                        <td className="bold">
+                          {item.isNight ? "" : formatLeaveNumber(item.accruedDays)}
+                        </td>
                         <td>
-                          {isReadOnly ? (
+                          {item.isNight ? (
+                            ""
+                          ) : isReadOnly ? (
                             <span>{formatLeaveNumber(item.adjustment)}</span>
                           ) : (
                             <input
@@ -763,16 +1083,24 @@ export function WorkResultTab({
                             />
                           )}
                         </td>
-                        <td>{formatLeaveNumber(item.priorUsedDays)}</td>
-                        <td className={item.currentMonthUsedDays > 0 ? "wr-used-highlight" : ""}>
-                          {formatLeaveNumber(item.currentMonthUsedDays)}
+                        <td>{item.isNight ? "" : formatLeaveNumber(item.priorUsedDays)}</td>
+                        <td
+                          className={
+                            !item.isNight && (item.currentMonthUsedDays ?? 0) > 0
+                              ? "wr-used-highlight"
+                              : ""
+                          }
+                        >
+                          {item.isNight ? "" : formatLeaveNumber(item.currentMonthUsedDays)}
                         </td>
                         <td
-                          className={`wr-remaining-cell ${
-                            item.remainingDays < 0 ? "negative" : ""
-                          }`}
+                          className={
+                            item.isNight
+                              ? ""
+                              : `wr-remaining-cell ${(item.remainingDays ?? 0) < 0 ? "negative" : ""}`
+                          }
                         >
-                          {formatLeaveNumber(item.remainingDays)}
+                          {item.isNight ? "" : formatLeaveNumber(item.remainingDays)}
                         </td>
                         <td className="col-note">
                           {isReadOnly ? (

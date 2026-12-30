@@ -1,10 +1,10 @@
 import { MonthSchedule } from "./domain/schedule";
-import { StaffAnnualLeaveRow, StaffWorkResultSheet } from "./domain/workResult";
+import { ROLE_LABELS, StaffAnnualLeaveRow, StaffWorkResultSheet } from "./domain/workResult";
 
 const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"];
 
 export function workResultExcelFilename(year: number, month: number): string {
-  return `위탁직원_근무결과표_연차현황_${year}년_${String(month).padStart(2, "0")}월.xlsx`;
+  return `위탁직원_근태현황_월보_${year}년_${String(month).padStart(2, "0")}월.xlsx`;
 }
 
 export async function buildStaffWorkResultWorkbook(
@@ -14,13 +14,18 @@ export async function buildStaffWorkResultWorkbook(
 ) {
   const { default: ExcelJS } = await import("exceljs");
   const workbook = new ExcelJS.Workbook();
-  const thinEdge = { style: "thin" as const, color: { argb: "FF66717A" } };
+  const thinEdge = { style: "thin" as const, color: { argb: "FF000000" } };
   const borderAll = { top: thinEdge, bottom: thinEdge, left: thinEdge, right: thinEdge };
 
   // =========================================================
-  // Sheet 1: 직원 근무 결과표 (위탁직원 근태현황 월보)
+  // Sheet 1: 원본 양식과 동일한 위탁직원 근태현황 월보 ({YYYY}{MM})
+  // A: NO, B: 사번(N/D), C: 이 름, D..AH: 1..31일
+  // AI..AR: 월간근무현황(근, off, 연, 병, 공, 육, 반, HD, N, 계)
+  // AS: 비고(=BG), AT: 나이트 근무시간(=AQ*11), AU..BA: 여백
+  // BB..BH: 나이트 정산표(이름, 근무시간, 전월이월, 연장, 합계, 산정 근무일수, 부족 시간)
   // =========================================================
-  const ws = workbook.addWorksheet("직원 근무 결과표", {
+  const sheetName = `${sheet.year}${String(sheet.month).padStart(2, "0")}`;
+  const ws = workbook.addWorksheet(sheetName, {
     views: [{ showGridLines: true }],
     pageSetup: {
       paperSize: 9,
@@ -33,233 +38,254 @@ export async function buildStaffWorkResultWorkbook(
     }
   });
 
-  const totalDayCols = 31;
-  // Columns:
-  // 1: NO, 2: 구분, 3: 이름
-  // 4..34: day 1..31 (31 cols)
-  // 35..44: 근, off, 연, 병, 공, 육, 반, HD, N, 계 (10 cols)
-  // 45..50: 나이트 정산 (근무시간, 전월이월, 연장, 합계, 산정근무일수, 부족시간) (6 cols)
-  ws.columns = [
-    { width: 4.5 },
-    { width: 4.5 },
-    { width: 9.5 },
-    ...Array.from({ length: totalDayCols }, () => ({ width: 3.6 })),
-    ...Array.from({ length: 10 }, () => ({ width: 4.2 })),
-    { width: 7.5 },
-    { width: 7.5 },
-    { width: 6.5 },
-    { width: 7 },
-    { width: 8.5 },
-    { width: 7.5 }
-  ];
+  // Columns 1..60 (A..BH)
+  const colWidths: Array<{ width: number }> = [];
+  colWidths.push({ width: 4.5 }); // A: NO
+  colWidths.push({ width: 4.5 }); // B: 사번 (N/D)
+  colWidths.push({ width: 9.5 }); // C: 이 름
+  for (let i = 0; i < 31; i += 1) colWidths.push({ width: 3.4 }); // D..AH (4..34)
+  for (let i = 0; i < 10; i += 1) colWidths.push({ width: 3.8 }); // AI..AR (35..44)
+  colWidths.push({ width: 5.5 }); // AS (45): 비고
+  colWidths.push({ width: 5.5 }); // AT (46): 11*N
+  for (let i = 0; i < 7; i += 1) colWidths.push({ width: 2.5 }); // AU..BA (47..53)
+  colWidths.push({ width: 8.5 }); // BB (54): 이름
+  colWidths.push({ width: 8.5 }); // BC (55): 근무시간
+  colWidths.push({ width: 8.5 }); // BD (56): 전월이월
+  colWidths.push({ width: 6.5 }); // BE (57): 연장
+  colWidths.push({ width: 7.5 }); // BF (58): 합계
+  colWidths.push({ width: 10.5 }); // BG (59): 산정 근무일수
+  colWidths.push({ width: 8.5 }); // BH (60): 부족 시간
+  ws.columns = colWidths;
 
-  // Row 1: Title + 인사팀담당
-  ws.mergeCells(1, 1, 1, 38);
-  const titleCell = ws.getCell(1, 1);
+  // Row 1: 여백
+  ws.getRow(1).height = 10;
+
+  // Row 2: 제목 + 인사팀담당 (원본 M2 / AI2 위치)
+  ws.mergeCells("D2:AH2");
+  const titleCell = ws.getCell("D2");
   titleCell.value = `${sheet.year}년 (${sheet.month})월중 위탁직원 근태현황 월보`;
   titleCell.font = { name: "맑은 고딕", size: 15, bold: true };
   titleCell.alignment = { horizontal: "center", vertical: "middle" };
 
-  ws.mergeCells(1, 39, 1, 50);
-  const hrStaffCell = ws.getCell(1, 39);
-  hrStaffCell.value = "인사팀담당 :";
-  hrStaffCell.font = { name: "맑은 고딕", size: 10, bold: true };
-  hrStaffCell.alignment = { horizontal: "left", vertical: "middle" };
-  ws.getRow(1).height = 24;
+  ws.mergeCells("AI2:AS2");
+  const hrStaff = ws.getCell("AI2");
+  hrStaff.value = "인사팀담당 : ";
+  hrStaff.font = { name: "맑은 고딕", size: 10 };
+  hrStaff.alignment = { horizontal: "left", vertical: "middle" };
+  ws.getRow(2).height = 24;
 
-  // Row 2: 부서명 + 인사팀장
-  ws.mergeCells(2, 1, 2, 38);
-  const deptCell = ws.getCell(2, 1);
+  // Row 3: 부서명 + 인사팀장 (원본 A3 / AI3 위치)
+  ws.mergeCells("A3:H3");
+  const deptCell = ws.getCell("A3");
   deptCell.value = "부서명 : 약제팀";
   deptCell.font = { name: "맑은 고딕", size: 10, bold: true };
   deptCell.alignment = { horizontal: "left", vertical: "middle" };
 
-  ws.mergeCells(2, 39, 2, 50);
-  const hrLeadCell = ws.getCell(2, 39);
-  hrLeadCell.value = "인사팀장 :";
-  hrLeadCell.font = { name: "맑은 고딕", size: 10, bold: true };
-  hrLeadCell.alignment = { horizontal: "left", vertical: "middle" };
-  ws.getRow(2).height = 19;
+  ws.mergeCells("AI3:AS3");
+  const hrLead = ws.getCell("AI3");
+  hrLead.value = "인사팀장 : ";
+  hrLead.font = { name: "맑은 고딕", size: 10 };
+  hrLead.alignment = { horizontal: "left", vertical: "middle" };
+  ws.getRow(3).height = 19;
 
-  // Row 3 & Row 4: Table headers
-  ws.mergeCells(3, 1, 4, 1);
-  ws.mergeCells(3, 2, 4, 2);
-  ws.mergeCells(3, 3, 4, 3);
-  ws.getCell(3, 1).value = "NO";
-  ws.getCell(3, 2).value = "구분";
-  ws.getCell(3, 3).value = "이 름";
+  // Row 4 & Row 5: 테이블 헤더 (원본 A4:AS5 + BB5:BH5)
+  ws.mergeCells("A4:A5");
+  ws.mergeCells("B4:B5");
+  ws.mergeCells("C4:C5");
+  ws.mergeCells("AI4:AR4");
+  ws.mergeCells("AS4:AS5");
 
-  for (let d = 1; d <= totalDayCols; d += 1) {
+  ws.getCell("A4").value = "NO";
+  ws.getCell("B4").value = "사번";
+  ws.getCell("C4").value = "이 름";
+  ws.getCell("AI4").value = "월 간 근 무 현 황";
+  ws.getCell("AS4").value = "비고";
+
+  for (let d = 1; d <= 31; d += 1) {
     const col = 3 + d;
     const dayObj = schedule.days[d - 1];
-    ws.getCell(3, col).value = d <= sheet.daysCount ? d : "";
-    ws.getCell(4, col).value = dayObj ? WEEKDAY_KO[dayObj.weekday] : "";
+    ws.getCell(4, col).value = d <= sheet.daysCount ? d : "";
+    ws.getCell(5, col).value = dayObj ? WEEKDAY_KO[dayObj.weekday] : "";
   }
 
-  ws.mergeCells(3, 35, 3, 44);
-  ws.getCell(3, 35).value = "월 간 근 무 현 황";
-  const summaryHeaders = ["근", "off", "연", "병", "공", "육", "반", "HD", "N", "계"];
-  summaryHeaders.forEach((label, idx) => {
-    ws.getCell(4, 35 + idx).value = label;
+  const summaryLabels = ["근", "off", "연", "병", "공", "육", "반", "HD", "N", "계"];
+  summaryLabels.forEach((label, idx) => {
+    ws.getCell(5, 35 + idx).value = label;
   });
 
-  ws.mergeCells(3, 45, 3, 50);
-  ws.getCell(3, 45).value = "나이트 정산 (11h / 8h 올림)";
-  const nightHeaders = ["근무시간", "전월이월", "연장", "합계", "산정근무일수", "부족시간"];
-  nightHeaders.forEach((label, idx) => {
-    ws.getCell(4, 45 + idx).value = label;
-  });
+  // 우측 나이트 정산 헤더 (BC5:BH5)
+  ws.getCell("BC5").value = "근무시간";
+  ws.getCell("BD5").value = "전월이월";
+  ws.getCell("BE5").value = "연장";
+  ws.getCell("BF5").value = "합계";
+  ws.getCell("BG5").value = "산정 근무일수";
+  ws.getCell("BH5").value = "부족 시간 ";
 
-  ws.getRow(3).height = 18;
   ws.getRow(4).height = 18;
+  ws.getRow(5).height = 18;
 
-  for (let r = 3; r <= 4; r += 1) {
-    for (let c = 1; c <= 50; c += 1) {
+  for (let r = 4; r <= 5; r += 1) {
+    for (let c = 1; c <= 45; c += 1) {
       const cell = ws.getCell(r, c);
-      let bg = "EEF2F4";
-      if (c >= 4 && c <= 34) {
-        const dayObj = schedule.days[c - 4];
-        if (dayObj?.holiday || dayObj?.weekday === 0) bg = "FFE9E2";
-        else if (dayObj?.weekday === 6) bg = "E8F1F8";
-      } else if (c >= 45) {
-        bg = "FDF3EB";
-      }
-      cell.font = { name: "맑은 고딕", size: 8.5, bold: true };
+      cell.font = { name: "맑은 고딕", size: 9, bold: true };
       cell.alignment = { horizontal: "center", vertical: "middle" };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${bg}` } };
       cell.border = borderAll;
     }
   }
+  for (let c = 55; c <= 60; c += 1) {
+    const cell = ws.getCell(5, c);
+    cell.font = { name: "맑은 고딕", size: 9, bold: true };
+    cell.alignment = { horizontal: "center", vertical: "middle" };
+    cell.border = borderAll;
+  }
 
-  // Staff rows
-  sheet.rows.forEach((row) => {
-    const dayValues = Array.from({ length: totalDayCols }, (_, idx) => row.days[idx] ?? "");
-    const sumValues =
-      row.member.role === "N"
-        ? ["", "", "", "", "", "", "", "", row.summary.night || "", row.summary.total]
-        : [
-            row.summary.work || "·",
-            row.summary.off || "·",
-            row.summary.annual || "·",
-            row.summary.sick || "·",
-            row.summary.official || "·",
-            row.summary.parental || "·",
-            row.summary.half || "·",
-            row.summary.hd || "·",
-            row.summary.night || "·",
-            row.summary.total
-          ];
-    const nightValues = row.nightSettlement
-      ? [
-          row.nightSettlement.workHours,
-          row.nightSettlement.prevCarryover,
-          row.nightSettlement.overtimeHours || "",
-          row.nightSettlement.totalHours,
-          row.nightSettlement.calculatedWorkDays,
-          row.nightSettlement.shortageHours
-        ]
-      : ["", "", "", "", "", ""];
+  // Row 6..: 직원 데이터 행
+  const dataStartRow = 6;
+  sheet.rows.forEach((row, idx) => {
+    const r = dataStartRow + idx;
+    const isNight = row.member.role === "N";
+    const excelRow = ws.getRow(r);
+    excelRow.height = 18;
 
-    const excelRow = ws.addRow([
-      row.no,
-      row.member.role,
-      row.member.name,
-      ...dayValues,
-      ...sumValues,
-      ...nightValues
-    ]);
-    excelRow.height = 17.5;
+    ws.getCell(r, 1).value = row.no;
+    ws.getCell(r, 2).value = row.member.role;
+    ws.getCell(r, 3).value = row.member.name;
 
-    for (let c = 1; c <= 50; c += 1) {
-      const cell = excelRow.getCell(c);
-      let bg = "FFFFFF";
-      if (c >= 4 && c <= 34) {
-        const dayObj = schedule.days[c - 4];
-        const code = dayValues[c - 4];
-        if (code === "연" || code === "반") bg = "FFF0E8";
-        else if (code === "HD") bg = "E6F2FA";
-        else if (code === "N") bg = "EEF0FA";
-        else if (dayObj?.holiday || dayObj?.weekday === 0) bg = "FFF6F3";
-        else if (dayObj?.weekday === 6) bg = "F4F8FB";
-      } else if (c >= 45 && row.member.role === "N") {
-        bg = "FFFDF9";
+    for (let d = 1; d <= 31; d += 1) {
+      const col = 3 + d;
+      const dayObj = schedule.days[d - 1];
+      const code = row.days[d - 1] ?? "";
+      const cell = ws.getCell(r, col);
+      cell.value = code || null;
+      if (dayObj && (dayObj.weekday === 0 || dayObj.weekday === 6 || dayObj.holiday)) {
+        cell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "FFBFBFBF" }
+        };
       }
+    }
+
+    if (isNight && row.nightSettlement) {
+      // N 행: AQ(N 개수), AR(말일), AS(=BG), AT(=AQ*11), BB..BH(나이트 정산)
+      ws.getCell(`AQ${r}`).value = {
+        formula: `IF(COUNTIF(D${r}:AH${r},"N*")=0,"·",COUNTIF(D${r}:AH${r},"N*"))`,
+        result: row.summary.night || "·"
+      };
+      ws.getCell(`AR${r}`).value = sheet.daysCount;
+      ws.getCell(`AS${r}`).value = {
+        formula: `BG${r}`,
+        result: row.nightSettlement.calculatedWorkDays
+      };
+      ws.getCell(`AT${r}`).value = {
+        formula: `IF(ISNUMBER(AQ${r}),AQ${r}*11,0)`,
+        result: row.nightSettlement.workHours
+      };
+
+      // 우측 정산표 BB..BH
+      ws.getCell(`BB${r}`).value = row.member.name;
+      ws.getCell(`BC${r}`).value = {
+        formula: `AT${r}`,
+        result: row.nightSettlement.workHours
+      };
+      ws.getCell(`BD${r}`).value = row.nightSettlement.prevCarryover;
+      ws.getCell(`BE${r}`).value = row.nightSettlement.overtimeHours || null;
+      ws.getCell(`BF${r}`).value = {
+        formula: `BC${r}+BD${r}+BE${r}`,
+        result: row.nightSettlement.totalHours
+      };
+      ws.getCell(`BG${r}`).value = {
+        formula: `IF(BF${r}>0,ROUNDUP(BF${r}/8,0),0)`,
+        result: row.nightSettlement.calculatedWorkDays
+      };
+      ws.getCell(`BH${r}`).value = {
+        formula: `-(BG${r}*8-BF${r})`,
+        result: row.nightSettlement.shortageHours
+      };
+
+      for (let c = 54; c <= 60; c += 1) {
+        const cell = ws.getCell(r, c);
+        cell.font = { name: "맑은 고딕", size: 9, bold: c === 59 };
+        cell.alignment = { horizontal: "center", vertical: "middle" };
+        cell.border = borderAll;
+      }
+    } else {
+      // D 행: AI(근), AJ..AQ(off, 연, 병, 공, 육, 반, HD, N), AR(말일)
+      const countCols: Array<{ col: string; val: number }> = [
+        { col: "AJ", val: row.summary.off },
+        { col: "AK", val: row.summary.annual },
+        { col: "AL", val: row.summary.sick },
+        { col: "AM", val: row.summary.official },
+        { col: "AN", val: row.summary.parental },
+        { col: "AO", val: row.summary.half },
+        { col: "AP", val: row.summary.hd },
+        { col: "AQ", val: row.summary.night }
+      ];
+      countCols.forEach(({ col, val }) => {
+        ws.getCell(`${col}${r}`).value = {
+          formula: `IF(COUNTIF($D${r}:$AH${r},${col}$5&"*")=0,"·",COUNTIF($D${r}:$AH${r},${col}$5&"*"))`,
+          result: val === 0 ? "·" : val
+        };
+      });
+      ws.getCell(`AR${r}`).value = sheet.daysCount;
+      ws.getCell(`AI${r}`).value = {
+        formula: `IF(SUM(AR${r})=SUM(AJ${r}:AQ${r}),"·",SUM(AR${r})-SUM(AJ${r}:AQ${r}))`,
+        result: row.summary.work === 0 ? "·" : row.summary.work
+      };
+    }
+
+    for (let c = 1; c <= 45; c += 1) {
+      const cell = ws.getCell(r, c);
       cell.font = {
         name: "맑은 고딕",
-        size: 8.5,
-        bold: c <= 3 || c === 44 || c === 49
+        size: 9,
+        bold: c <= 3 || c === 44 || (isNight && c === 45)
       };
       cell.alignment = { horizontal: "center", vertical: "middle" };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${bg}` } };
       cell.border = borderAll;
     }
   });
 
-  // Footer: 일근무현황 (4 rows)
-  const footerStart = ws.rowCount + 1;
-  const footerLabels = [
-    { label: "근무자수", get: (d: number) => sheet.dailyHeadcounts[d]?.working ?? "" },
-    { label: "휴가자(OFF)수", get: (d: number) => sheet.dailyHeadcounts[d]?.off ?? "" },
-    { label: "결 원 수", get: (d: number) => sheet.dailyHeadcounts[d]?.vacant ?? "" },
-    { label: "계", get: (d: number) => sheet.dailyHeadcounts[d]?.total ?? "" }
-  ];
+  // Footer (원본 A20:AS23 구조 동일)
+  const footerStart = dataStartRow + sheet.rows.length;
+  ws.mergeCells(`A${footerStart}:A${footerStart + 3}`);
+  ws.mergeCells(`B${footerStart}:C${footerStart}`);
+  ws.mergeCells(`B${footerStart + 1}:C${footerStart + 1}`);
+  ws.mergeCells(`B${footerStart + 2}:C${footerStart + 2}`);
+  ws.mergeCells(`B${footerStart + 3}:C${footerStart + 3}`);
+  ws.mergeCells(`D${footerStart}:AH${footerStart + 2}`);
+  ws.mergeCells(`AI${footerStart}:AJ${footerStart + 3}`);
+  ws.mergeCells(`AK${footerStart}:AP${footerStart}`);
+  ws.mergeCells(`AK${footerStart + 1}:AP${footerStart + 3}`);
+  ws.mergeCells(`AQ${footerStart}:AS${footerStart}`);
+  ws.mergeCells(`AQ${footerStart + 1}:AS${footerStart + 3}`);
 
-  footerLabels.forEach((item, idx) => {
-    const r = ws.addRow([
-      idx === 0 ? "일근무\n현황" : "",
-      item.label,
-      "",
-      ...Array.from({ length: totalDayCols }, (_, d) => (d < sheet.daysCount ? item.get(d) : ""))
-    ]);
-    r.height = 17;
-    ws.mergeCells(footerStart + idx, 2, footerStart + idx, 3);
-    for (let c = 1; c <= 34; c += 1) {
-      const cell = r.getCell(c);
-      cell.font = { name: "맑은 고딕", size: 8, bold: c <= 3 };
-      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: c === 1 };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF7F8F8" } };
-      cell.border = borderAll;
-    }
-  });
-  ws.mergeCells(footerStart, 1, footerStart + 3, 1);
-
-  // Memo + Approval box on the right of footer (cols 35..50)
-  ws.mergeCells(footerStart, 35, footerStart + 3, 44);
-  const memoCell = ws.getCell(footerStart, 35);
-  memoCell.value = sheet.note ? `특이사항:\n${sheet.note}` : "특이사항:";
-  memoCell.font = { name: "맑은 고딕", size: 8 };
-  memoCell.alignment = { horizontal: "left", vertical: "top", wrapText: true };
-  memoCell.border = borderAll;
-
-  ws.mergeCells(footerStart, 45, footerStart + 3, 45);
-  const signLabel = ws.getCell(footerStart, 45);
-  signLabel.value = "결\n재";
-  signLabel.font = { name: "맑은 고딕", size: 8.5, bold: true };
-  signLabel.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-  signLabel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF2F4" } };
-  signLabel.border = borderAll;
-
-  ws.mergeCells(footerStart, 46, footerStart, 47);
-  ws.getCell(footerStart, 46).value = "유니에스";
-  ws.mergeCells(footerStart, 48, footerStart, 50);
-  ws.getCell(footerStart, 48).value = "약제팀";
-
-  ws.mergeCells(footerStart + 1, 46, footerStart + 3, 47);
-  ws.mergeCells(footerStart + 1, 48, footerStart + 3, 50);
+  ws.getCell(`A${footerStart}`).value = "일근무현황";
+  ws.getCell(`B${footerStart}`).value = "근무자수";
+  ws.getCell(`B${footerStart + 1}`).value = "휴가자(OFF)수";
+  ws.getCell(`B${footerStart + 2}`).value = "결 원 수";
+  ws.getCell(`B${footerStart + 3}`).value = "계";
+  ws.getCell(`D${footerStart}`).value = sheet.note || "";
+  ws.getCell(`AI${footerStart}`).value = "결 재";
+  ws.getCell(`AK${footerStart}`).value = "유니에스";
+  ws.getCell(`AQ${footerStart}`).value = "약제팀";
 
   for (let r = footerStart; r <= footerStart + 3; r += 1) {
-    for (let c = 46; c <= 50; c += 1) {
+    ws.getRow(r).height = 18;
+    for (let c = 1; c <= 45; c += 1) {
       const cell = ws.getCell(r, c);
-      cell.font = { name: "맑은 고딕", size: 8.5, bold: r === footerStart };
-      cell.alignment = { horizontal: "center", vertical: "middle" };
-      if (r === footerStart) {
-        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF2F4" } };
-      }
+      cell.font = { name: "맑은 고딕", size: 9, bold: c <= 3 || c >= 35 };
+      cell.alignment = {
+        horizontal: r === footerStart && c === 4 ? "left" : "center",
+        vertical: r === footerStart && c === 4 ? "top" : "middle",
+        wrapText: true
+      };
       cell.border = borderAll;
     }
   }
 
-  ws.pageSetup.printArea = `A1:AX${ws.rowCount}`;
+  // 인쇄 영역은 원본 양식과 동일하게 A1:AS{마지막행}
+  ws.pageSetup.printArea = `A1:AS${footerStart + 3}`;
 
   // =========================================================
   // Sheet 2: 직원 연차 현황
@@ -279,8 +305,8 @@ export async function buildStaffWorkResultWorkbook(
 
   wsLeave.columns = [
     { width: 6 },
-    { width: 7 },
     { width: 12 },
+    { width: 11 },
     { width: 14 },
     { width: 12 },
     { width: 28 },
@@ -289,7 +315,7 @@ export async function buildStaffWorkResultWorkbook(
     { width: 13 },
     { width: 13 },
     { width: 11 },
-    { width: 24 }
+    { width: 22 }
   ];
 
   wsLeave.mergeCells("A1:L1");
@@ -302,16 +328,16 @@ export async function buildStaffWorkResultWorkbook(
   wsLeave.mergeCells("A2:L2");
   const leaveSub = wsLeave.getCell("A2");
   leaveSub.value =
-    "산정 기준: 입사 후 1개월 경과마다 1개 발생(1년 미만 최대 11개) · 1년 경과 시 15개 발생(2년 근무 기간 총 26개) · 당월 연차(1일)/반차(0.5일) 반영";
+    "산정 기준: 1년 미만 월 1개 발생(총 11개) · 만 1년 경과 시 15개 추가 발생(2년 만료 시점까지 총 26개) · N(나이트) 직원은 연차 미표기";
   leaveSub.font = { name: "맑은 고딕", size: 9, color: { argb: "FF556068" } };
   leaveSub.alignment = { horizontal: "left", vertical: "middle" };
   wsLeave.getRow(2).height = 18;
 
   const leaveHeaderRow = wsLeave.addRow([
     "NO",
-    "구분",
+    "근무 구분",
     "이 름",
-    "입사일",
+    "입사일자",
     "근속기간",
     "연차 발생 기준",
     "발생 연차",
@@ -332,16 +358,16 @@ export async function buildStaffWorkResultWorkbook(
   leaveRows.forEach((item) => {
     const r = wsLeave.addRow([
       item.no,
-      item.member.role,
+      ROLE_LABELS[item.member.role],
       item.member.name,
       item.hireDate || "-",
       item.tenureLabel,
-      item.stageLabel,
-      item.accruedDays,
-      item.adjustment,
-      item.priorUsedDays,
-      item.currentMonthUsedDays,
-      item.remainingDays,
+      item.isNight ? "" : item.stageLabel,
+      item.isNight ? "" : item.accruedDays,
+      item.isNight ? "" : item.adjustment,
+      item.isNight ? "" : item.priorUsedDays,
+      item.isNight ? "" : item.currentMonthUsedDays,
+      item.isNight ? "" : item.remainingDays,
       item.note
     ]);
     r.height = 20;
@@ -349,13 +375,13 @@ export async function buildStaffWorkResultWorkbook(
       cell.font = {
         name: "맑은 고딕",
         size: 9.5,
-        bold: colNumber === 3 || colNumber === 11
+        bold: colNumber === 3 || (!item.isNight && colNumber === 11)
       };
       cell.alignment = {
         horizontal: colNumber === 6 || colNumber === 12 ? "left" : "center",
         vertical: "middle"
       };
-      if (colNumber === 11) {
+      if (!item.isNight && colNumber === 11 && item.remainingDays !== null) {
         cell.fill = {
           type: "pattern",
           pattern: "solid",

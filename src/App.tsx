@@ -80,10 +80,18 @@ import {
 import { appStorage, isViewerMode, useLocalStorageState } from "./storage";
 import { downloadScheduleExcel, scheduleDutyRows } from "./scheduleExcel";
 import { WorkResultPrintTarget, WorkResultTab } from "./components/WorkResultTab";
+import { SchedulePortalView } from "./components/SchedulePortalView";
+import {
+  applyApprovedStaffRequestToMonthEdits,
+  parsePortalParams,
+  ScheduleChangeRequest
+} from "./domain/schedulePortal";
 import {
   buildAnnualLeaveRows,
   buildStaffWorkResultSheet,
+  mergeWithDefaultLeaveProfiles,
   MonthWorkResultEdits,
+  resolveNightPrevCarryoverChain,
   StaffAnnualLeaveProfiles,
   WorkResultByMonth,
   workResultMonthKey
@@ -361,8 +369,13 @@ function downloadExcelFile(
 }
 
 export default function App() {
+  const initialPortal = useMemo(() => parsePortalParams(window.location.search), []);
+  const [isPortalMode, setIsPortalMode] = useState(initialPortal.isPortal);
   const [activeTab, setActiveTab] = useState<MainTab>("schedule");
   const [selectedDate, setSelectedDate] = useState(() => {
+    if (initialPortal.year && initialPortal.month) {
+      return new Date(initialPortal.year, initialPortal.month - 1, 1);
+    }
     const stored = appStorage.getItem("pharmacy-app-selected-month");
     if (stored && /^\d{4}-(0[1-9]|1[0-2])$/.test(stored)) {
       const [year, month] = stored.split("-").map(Number);
@@ -428,6 +441,27 @@ export default function App() {
       "pharmacy-app-staff-annual-leave-profiles",
       {}
     );
+  const [portalRequests, setPortalRequests] = useLocalStorageState<ScheduleChangeRequest[]>(
+    "pharmacy-app-portal-requests",
+    []
+  );
+  const [pharmacistFinalizedByMonth, setPharmacistFinalizedByMonth] = useLocalStorageState<
+    Record<string, boolean>
+  >("pharmacy-app-pharmacist-result-finalized", {});
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === "pharmacy-app-portal-requests" && event.newValue) {
+        try {
+          setPortalRequests(JSON.parse(event.newValue) as ScheduleChangeRequest[]);
+        } catch {
+          // ignore malformed storage
+        }
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [setPortalRequests]);
 
   useEffect(() => {
     if (appStorage.getItem(nightPharmacistAugustRuleMigrationKey) === "applied") return;
@@ -830,55 +864,43 @@ export default function App() {
     [currentWorkResultMonthKey, workResultByMonth]
   );
 
-  const prevMonthDate = useMemo(() => new Date(year, month - 2, 1), [month, year]);
-  const prevMonthSchedule = useMemo(
+  const mergedStaffLeaveProfiles = useMemo(
+    () => mergeWithDefaultLeaveProfiles(staffAnnualLeaveProfiles),
+    [staffAnnualLeaveProfiles]
+  );
+
+  const prevCarryoverByMemberId = useMemo(
     () =>
-      buildMonthSchedule(prevMonthDate.getFullYear(), prevMonthDate.getMonth() + 1, {
-        nightPharmacists: lists.nightPharmacists,
-        nightPharmacistTurnDate,
+      resolveNightPrevCarryoverChain({
+        targetYear: year,
+        targetMonth: month,
+        buildScheduleForMonth: (targetY, targetM) =>
+          buildMonthSchedule(targetY, targetM, {
+            nightPharmacists: lists.nightPharmacists,
+            nightPharmacistTurnDate,
+            nightStaffPositions: lists.nightStaffPositions,
+            weekendStaff: lists.weekendStaff,
+            weekendPharmacists: lists.weekendPharmacists
+          }),
+        scheduleCellEdits,
         nightStaffPositions: lists.nightStaffPositions,
         weekendStaff: lists.weekendStaff,
-        weekendPharmacists: lists.weekendPharmacists
+        workResultByMonth,
+        profiles: mergedStaffLeaveProfiles
       }),
     [
       lists.nightPharmacists,
       lists.nightStaffPositions,
       lists.weekendPharmacists,
       lists.weekendStaff,
+      mergedStaffLeaveProfiles,
+      month,
       nightPharmacistTurnDate,
-      prevMonthDate
+      scheduleCellEdits,
+      workResultByMonth,
+      year
     ]
   );
-
-  const prevCarryoverByMemberId = useMemo(() => {
-    const prevKey = workResultMonthKey(
-      prevMonthDate.getFullYear(),
-      prevMonthDate.getMonth() + 1
-    );
-    const prevEdits = workResultByMonth[prevKey];
-    if (!prevEdits) return {};
-    const prevSheet = buildStaffWorkResultSheet({
-      schedule: prevMonthSchedule,
-      scheduleCellEdits,
-      nightStaffPositions: lists.nightStaffPositions,
-      weekendStaff: lists.weekendStaff,
-      monthEdits: prevEdits
-    });
-    const carryovers: Record<string, number> = {};
-    for (const row of prevSheet.rows) {
-      if (row.nightSettlement) {
-        carryovers[row.member.id] = row.nightSettlement.shortageHours;
-      }
-    }
-    return carryovers;
-  }, [
-    lists.nightStaffPositions,
-    lists.weekendStaff,
-    prevMonthDate,
-    prevMonthSchedule,
-    scheduleCellEdits,
-    workResultByMonth
-  ]);
 
   const staffWorkResultSheet = useMemo(
     () =>
@@ -888,12 +910,14 @@ export default function App() {
         nightStaffPositions: lists.nightStaffPositions,
         weekendStaff: lists.weekendStaff,
         monthEdits: currentMonthWorkResultEdits,
-        prevCarryoverByMemberId
+        prevCarryoverByMemberId,
+        profiles: mergedStaffLeaveProfiles
       }),
     [
       currentMonthWorkResultEdits,
       lists.nightStaffPositions,
       lists.weekendStaff,
+      mergedStaffLeaveProfiles,
       prevCarryoverByMemberId,
       schedule,
       scheduleCellEdits
@@ -904,10 +928,10 @@ export default function App() {
     () =>
       buildAnnualLeaveRows({
         sheet: staffWorkResultSheet,
-        profiles: staffAnnualLeaveProfiles,
+        profiles: mergedStaffLeaveProfiles,
         workResultByMonth
       }),
-    [staffAnnualLeaveProfiles, staffWorkResultSheet, workResultByMonth]
+    [mergedStaffLeaveProfiles, staffWorkResultSheet, workResultByMonth]
   );
 
   function updateCurrentMonthWorkResultEdits(
@@ -931,6 +955,50 @@ export default function App() {
     setPrintWorkResultTarget(target);
     setPrintOrientation("landscape");
     window.setTimeout(() => window.print(), 50);
+  }
+
+  function handleSubmitPortalRequest(request: ScheduleChangeRequest) {
+    setPortalRequests((current) => [request, ...current]);
+  }
+
+  function handleImportPortalRequest(request: ScheduleChangeRequest) {
+    setPortalRequests((current) => {
+      if (current.some((item) => item.id === request.id)) return current;
+      return [request, ...current];
+    });
+  }
+
+  function handleApprovePortalRequest(request: ScheduleChangeRequest) {
+    const decidedAt = new Date().toISOString();
+    setPortalRequests((current) =>
+      current.map((item) =>
+        item.id === request.id ? { ...item, status: "approved", decidedAt } : item
+      )
+    );
+
+    if (request.group === "staff") {
+      setWorkResultByMonth((current) => {
+        const existing = current[request.monthKey] ?? {
+          cells: {},
+          nightOverrides: {},
+          note: "",
+          finalized: false
+        };
+        return {
+          ...current,
+          [request.monthKey]: applyApprovedStaffRequestToMonthEdits(existing, request)
+        };
+      });
+    }
+  }
+
+  function handleRejectPortalRequest(requestId: string) {
+    const decidedAt = new Date().toISOString();
+    setPortalRequests((current) =>
+      current.map((item) =>
+        item.id === requestId ? { ...item, status: "rejected", decidedAt } : item
+      )
+    );
   }
 
   function moveMonth(direction: -1 | 1) {
@@ -971,6 +1039,34 @@ export default function App() {
     window.addEventListener("afterprint", finishPrinting);
     return () => window.removeEventListener("afterprint", finishPrinting);
   }, []);
+
+  if (isPortalMode) {
+    const nightStaffNames = lists.nightStaffPositions.flat().filter(Boolean);
+    const allPharmacistNames = Array.from(
+      new Set([...lists.nightPharmacists, ...lists.weekendPharmacists])
+    );
+    return (
+      <SchedulePortalView
+        schedule={schedule}
+        scheduleSubtitle={scheduleSubtitle}
+        scheduleCellEdits={scheduleCellEdits}
+        nightStaffNames={nightStaffNames}
+        dayStaffNames={lists.weekendStaff}
+        pharmacistNames={allPharmacistNames}
+        requests={portalRequests}
+        onSubmitRequest={handleSubmitPortalRequest}
+        onMoveMonth={moveMonth}
+        onReturnAdmin={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("mode");
+          url.searchParams.delete("month");
+          window.history.replaceState({}, "", url.toString());
+          setIsPortalMode(false);
+          setActiveTab("workResult");
+        }}
+      />
+    );
+  }
 
   return (
     <div className={`app print-${printOrientation} ${printCalendar ? "printing-calendar" : ""} ${printAllDocumentsMode ? "printing-all-documents" : ""} ${printAllChecklists ? "printing-all-checklists" : ""} ${printWorkResultTarget ? "printing-work-result" : ""}`}>
@@ -1064,10 +1160,21 @@ export default function App() {
             leaveRows={staffAnnualLeaveRows}
             monthEdits={currentMonthWorkResultEdits}
             onUpdateMonthEdits={updateCurrentMonthWorkResultEdits}
-            leaveProfiles={staffAnnualLeaveProfiles}
+            leaveProfiles={mergedStaffLeaveProfiles}
             onUpdateLeaveProfiles={setStaffAnnualLeaveProfiles}
             printTarget={printWorkResultTarget}
             onPrintWorkResult={printWorkResult}
+            portalRequests={portalRequests}
+            onApproveRequest={handleApprovePortalRequest}
+            onRejectRequest={handleRejectPortalRequest}
+            onImportRequest={handleImportPortalRequest}
+            pharmacistFinalized={Boolean(pharmacistFinalizedByMonth[currentWorkResultMonthKey])}
+            onTogglePharmacistFinalized={(next) =>
+              setPharmacistFinalizedByMonth((current) => ({
+                ...current,
+                [currentWorkResultMonthKey]: next
+              }))
+            }
           />
         )}
 
