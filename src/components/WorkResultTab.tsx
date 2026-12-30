@@ -1278,7 +1278,7 @@ export function WorkResultTab({
 
             <p className="wr-leave-rule-banner">
               <strong>연차 산정 기준:</strong> 입사일 빠른 순 정렬 · 1년 미만 월 1개 발생(총 11개) ·
-              만 1년 경과 시 15개 추가 발생(2년 만료 시점까지 총 26개) ·{" "}
+              만 1년 경과 시 15개 발생(총 26개 · 이후 퇴사 시까지 추가 발생 없음) ·{" "}
               <strong>N(나이트) 직원은 연차 미표기</strong> · 현재일 기준{" "}
               <span className="wr-milestone-pill month2">입사 2개월</span>{" "}
               <span className="wr-milestone-pill month11">입사 11개월</span> 도래{" "}

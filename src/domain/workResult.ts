@@ -649,23 +649,13 @@ export function calculateAnnualLeaveEntitlement(
     };
   }
 
-  if (completedMonths < 24) {
-    return {
-      completedMonths,
-      tenureLabel,
-      stageLabel: "2년 이내 (월차 11 + 1년차 15 = 26개)",
-      accruedDays: 26,
-      cycleStartYearMonth: workResultMonthKey(hYear, hMonth)
-    };
-  }
-
-  const accruedDays = Math.min(25, 15 + Math.floor((years - 1) / 2));
+  // 1년 경과 시 15개 발생(월차 11 + 1년차 15 = 총 26개) 후 퇴사 시까지 추가 발생 없음
   return {
     completedMonths,
     tenureLabel,
-    stageLabel: `${years + 1}년차 (${accruedDays}개)`,
-    accruedDays,
-    cycleStartYearMonth: workResultMonthKey(hYear + years, hMonth)
+    stageLabel: "1년 경과 (11+15=26개 · 추가발생 없음)",
+    accruedDays: 26,
+    cycleStartYearMonth: workResultMonthKey(hYear, hMonth)
   };
 }
 

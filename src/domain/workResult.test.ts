@@ -56,14 +56,15 @@ describe("calculateNightSettlement", () => {
 });
 
 describe("calculateAnnualLeaveEntitlement", () => {
-  it("accrues 1 day per completed month under 1 year, then 15 days at 1 year (26 total over 2 years)", () => {
+  it("accrues 1 day per completed month under 1 year, then 15 days at 1 year (26 total, no further accrual until resignation)", () => {
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2025, 3).accruedDays).toBe(0);
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2025, 4).accruedDays).toBe(1);
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2026, 2).accruedDays).toBe(11);
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2026, 3).accruedDays).toBe(26);
     expect(calculateAnnualLeaveEntitlement("2025-03-10", 2027, 2).accruedDays).toBe(26);
-    expect(calculateAnnualLeaveEntitlement("2025-03-10", 2027, 3).accruedDays).toBe(15);
-    expect(calculateAnnualLeaveEntitlement("2025-03-10", 2028, 3).accruedDays).toBe(16);
+    // 2년 이후에도 추가 연차 발생 없음 (총 26개 유지)
+    expect(calculateAnnualLeaveEntitlement("2025-03-10", 2027, 3).accruedDays).toBe(26);
+    expect(calculateAnnualLeaveEntitlement("2025-03-10", 2028, 3).accruedDays).toBe(26);
   });
 });
 

@@ -328,7 +328,7 @@ export async function buildStaffWorkResultWorkbook(
   wsLeave.mergeCells("A2:L2");
   const leaveSub = wsLeave.getCell("A2");
   leaveSub.value =
-    "산정 기준: 1년 미만 월 1개 발생(총 11개) · 만 1년 경과 시 15개 추가 발생(2년 만료 시점까지 총 26개) · N(나이트) 직원은 연차 미표기";
+    "산정 기준: 1년 미만 월 1개 발생(총 11개) · 만 1년 경과 시 15개 발생(총 26개 · 이후 퇴사 시까지 추가 발생 없음) · N(나이트) 직원은 연차 미표기";
   leaveSub.font = { name: "맑은 고딕", size: 9, color: { argb: "FF556068" } };
   leaveSub.alignment = { horizontal: "left", vertical: "middle" };
   wsLeave.getRow(2).height = 18;
