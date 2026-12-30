@@ -158,6 +158,7 @@ const legacyNightPharmacistOrder = ["윤주원", "정순미", "송유희", "이�
 const nightPharmacistAugustRuleMigrationKey = "pharmacy-app-night-pharmacist-august-2026-rule";
 const legacyWeekendStaffOrder = ["김동희", "박종연", "김지은", "김지현", "강승원", "박지숙", "송현우", "김서훈"];
 const weekendStaffSeptemberRuleMigrationKey = "pharmacy-app-weekend-staff-september-2026-rule";
+const staffRosterNov2026MigrationKey = "pharmacy-app-staff-roster-nov-2026-v1";
 const legacyWeekendPharmacistOrder = ["최윤영", "이지은", "오아라", "이정화", "안혜정", "박현영", "김연지", "이호연", "김경원", "김수빈", "박주영"];
 const weekendPharmacistSeptemberAnchorMigrationKey = "pharmacy-app-weekend-pharmacist-september-2026-anchor";
 const weekendPharmacistOrderWithKimGyeongwon = ["김지혜", "최윤영", "이지은", "오아라", "이정화", "안혜정", "박현영", "김연지", "이호연", "김경원", "김수빈", "박주영"];
@@ -574,6 +575,39 @@ export default function App() {
 
     appStorage.setItem(weekendStaffSeptemberRuleMigrationKey, "applied");
   }, [lists.weekendStaff, setLists]);
+
+  // 퇴사·변경 직원(전다은→이진명, 신혜정→신혜경, 박지숙→박현미, 심관석→황경은) 1회 자동 현행화
+  useEffect(() => {
+    if (appStorage.getItem(staffRosterNov2026MigrationKey) === "applied") return;
+
+    const nightRename: Record<string, string> = {
+      전다은: "이진명",
+      신혜정: "신혜경"
+    };
+    const dayRename: Record<string, string> = {
+      박지숙: "박현미",
+      심관석: "황경은"
+    };
+
+    const nextNight = lists.nightStaffPositions.map((pair) =>
+      pair.map((name) => nightRename[name.trim()] ?? name)
+    );
+    const nextWeekend = lists.weekendStaff.map((name) => dayRename[name.trim()] ?? name);
+
+    const changed =
+      JSON.stringify(nextNight) !== JSON.stringify(lists.nightStaffPositions) ||
+      JSON.stringify(nextWeekend) !== JSON.stringify(lists.weekendStaff);
+
+    if (changed) {
+      setLists((current) => ({
+        ...current,
+        nightStaffPositions: nextNight,
+        weekendStaff: nextWeekend
+      }));
+    }
+
+    appStorage.setItem(staffRosterNov2026MigrationKey, "applied");
+  }, [lists.nightStaffPositions, lists.weekendStaff, setLists]);
 
   useEffect(() => {
     if (appStorage.getItem(weekendPharmacistSeptemberAnchorMigrationKey) === "applied") return;

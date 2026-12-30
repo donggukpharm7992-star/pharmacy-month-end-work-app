@@ -144,7 +144,6 @@ export const DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES: StaffAnnualLeaveProfiles = {
   "D:송현우": { hireDate: "2025-12-19", baselineMonth: "2026-11", baselineRemaining: 3.0 },
   "D:박종연": { hireDate: "2025-12-23", baselineMonth: "2026-11", baselineRemaining: 4.0 },
   "N:신혜경": { hireDate: "2026-05-18" },
-  "N:신혜정": { hireDate: "2026-05-18" },
   "N:이율경": { hireDate: "2026-05-26" },
   "D:김지은": { hireDate: "2026-06-26", baselineMonth: "2026-11", baselineRemaining: 2.0 },
   "D:박현미": { hireDate: "2026-09-01", baselineMonth: "2026-11", baselineRemaining: 1.5 },
@@ -156,12 +155,10 @@ export const DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES: StaffAnnualLeaveProfiles = {
  * 2026년 11월 마감 기준 나이트 직원 부족시간 (2026년 12월 전월이월 기본값)
  */
 export const DEFAULT_NOV_2026_NIGHT_SHORTAGE: Record<string, number> = {
-  "N:전다은": -4,
   "N:고우리": -1,
   "N:이현주": -4,
   "N:현경아": -2,
   "N:신혜경": -5,
-  "N:신혜정": -5,
   "N:이율경": -3,
   "N:이진명": -4
 };
@@ -234,8 +231,8 @@ export function compareByHireDateAsc(
 }
 
 export function extractScheduleMembers(
-  schedule: MonthSchedule,
-  scheduleCellEdits: Record<string, string>,
+  _schedule: MonthSchedule,
+  _scheduleCellEdits: Record<string, string>,
   nightStaffPositions: string[][],
   weekendStaff: string[],
   profiles: StaffAnnualLeaveProfiles = DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES
@@ -254,32 +251,16 @@ export function extractScheduleMembers(
     else dayMembers.push({ id, role, name });
   };
 
+  // 근무표의 나이트 직원 순번에 등록된 인원만 포함
   for (const pair of nightStaffPositions) {
     for (const name of pair) {
       pushUnique("N", name);
     }
   }
 
-  for (const day of schedule.days) {
-    const nightRaw =
-      scheduleCellEdits[`${day.dateKey}:nightStaff`] ?? day.nightStaff.join("/");
-    for (const name of parseDutyNames(nightRaw)) {
-      pushUnique("N", name);
-    }
-  }
-
+  // 근무표의 직원 순번에 등록된 인원만 포함
   for (const name of weekendStaff) {
     pushUnique("D", name);
-  }
-
-  for (const day of schedule.days) {
-    const morningRaw =
-      scheduleCellEdits[`${day.dateKey}:morningStaff`] ?? day.morningStaff.join("/");
-    const lowerRaw =
-      scheduleCellEdits[`${day.dateKey}:lowerMorningStaff`] ?? day.lowerMorningStaff.join("/");
-    for (const name of [...parseDutyNames(morningRaw), ...parseDutyNames(lowerRaw)]) {
-      pushUnique("D", name);
-    }
   }
 
   // N(나이트) 그룹, D(데이) 그룹 각각 입사일 빠른 순 정렬
