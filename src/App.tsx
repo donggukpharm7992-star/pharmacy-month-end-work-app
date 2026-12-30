@@ -79,8 +79,17 @@ import {
 } from "./domain/pharmacistAssignmentEdits";
 import { appStorage, isViewerMode, useLocalStorageState } from "./storage";
 import { downloadScheduleExcel, scheduleDutyRows } from "./scheduleExcel";
+import { WorkResultPrintTarget, WorkResultTab } from "./components/WorkResultTab";
+import {
+  buildAnnualLeaveRows,
+  buildStaffWorkResultSheet,
+  MonthWorkResultEdits,
+  StaffAnnualLeaveProfiles,
+  WorkResultByMonth,
+  workResultMonthKey
+} from "./domain/workResult";
 
-type MainTab = "schedule" | "assignment" | "documents" | "checklists";
+type MainTab = "schedule" | "workResult" | "assignment" | "documents" | "checklists";
 type PrintOrientation = "portrait" | "landscape";
 type DocumentPrintMode = PrintOrientation | "all";
 type DocumentColumnEdits = Record<string, string[]>;
@@ -367,6 +376,7 @@ export default function App() {
   const [printSchedule, setPrintSchedule] = useState(false);
   const [printAllDocumentsMode, setPrintAllDocumentsMode] = useState<DocumentPrintMode | null>(null);
   const [printAllChecklists, setPrintAllChecklists] = useState(false);
+  const [printWorkResultTarget, setPrintWorkResultTarget] = useState<WorkResultPrintTarget | null>(null);
   const year = selectedDate.getFullYear();
   const month = selectedDate.getMonth() + 1;
 
@@ -409,6 +419,15 @@ export default function App() {
     "pharmacy-app-schedule-cell-edits",
     {}
   );
+  const [workResultByMonth, setWorkResultByMonth] = useLocalStorageState<WorkResultByMonth>(
+    "pharmacy-app-work-result-by-month",
+    {}
+  );
+  const [staffAnnualLeaveProfiles, setStaffAnnualLeaveProfiles] =
+    useLocalStorageState<StaffAnnualLeaveProfiles>(
+      "pharmacy-app-staff-annual-leave-profiles",
+      {}
+    );
 
   useEffect(() => {
     if (appStorage.getItem(nightPharmacistAugustRuleMigrationKey) === "applied") return;
@@ -799,6 +818,121 @@ export default function App() {
     }));
   }
 
+  const currentWorkResultMonthKey = workResultMonthKey(year, month);
+  const currentMonthWorkResultEdits: MonthWorkResultEdits = useMemo(
+    () =>
+      workResultByMonth[currentWorkResultMonthKey] ?? {
+        cells: {},
+        nightOverrides: {},
+        note: "",
+        finalized: false
+      },
+    [currentWorkResultMonthKey, workResultByMonth]
+  );
+
+  const prevMonthDate = useMemo(() => new Date(year, month - 2, 1), [month, year]);
+  const prevMonthSchedule = useMemo(
+    () =>
+      buildMonthSchedule(prevMonthDate.getFullYear(), prevMonthDate.getMonth() + 1, {
+        nightPharmacists: lists.nightPharmacists,
+        nightPharmacistTurnDate,
+        nightStaffPositions: lists.nightStaffPositions,
+        weekendStaff: lists.weekendStaff,
+        weekendPharmacists: lists.weekendPharmacists
+      }),
+    [
+      lists.nightPharmacists,
+      lists.nightStaffPositions,
+      lists.weekendPharmacists,
+      lists.weekendStaff,
+      nightPharmacistTurnDate,
+      prevMonthDate
+    ]
+  );
+
+  const prevCarryoverByMemberId = useMemo(() => {
+    const prevKey = workResultMonthKey(
+      prevMonthDate.getFullYear(),
+      prevMonthDate.getMonth() + 1
+    );
+    const prevEdits = workResultByMonth[prevKey];
+    if (!prevEdits) return {};
+    const prevSheet = buildStaffWorkResultSheet({
+      schedule: prevMonthSchedule,
+      scheduleCellEdits,
+      nightStaffPositions: lists.nightStaffPositions,
+      weekendStaff: lists.weekendStaff,
+      monthEdits: prevEdits
+    });
+    const carryovers: Record<string, number> = {};
+    for (const row of prevSheet.rows) {
+      if (row.nightSettlement) {
+        carryovers[row.member.id] = row.nightSettlement.shortageHours;
+      }
+    }
+    return carryovers;
+  }, [
+    lists.nightStaffPositions,
+    lists.weekendStaff,
+    prevMonthDate,
+    prevMonthSchedule,
+    scheduleCellEdits,
+    workResultByMonth
+  ]);
+
+  const staffWorkResultSheet = useMemo(
+    () =>
+      buildStaffWorkResultSheet({
+        schedule,
+        scheduleCellEdits,
+        nightStaffPositions: lists.nightStaffPositions,
+        weekendStaff: lists.weekendStaff,
+        monthEdits: currentMonthWorkResultEdits,
+        prevCarryoverByMemberId
+      }),
+    [
+      currentMonthWorkResultEdits,
+      lists.nightStaffPositions,
+      lists.weekendStaff,
+      prevCarryoverByMemberId,
+      schedule,
+      scheduleCellEdits
+    ]
+  );
+
+  const staffAnnualLeaveRows = useMemo(
+    () =>
+      buildAnnualLeaveRows({
+        sheet: staffWorkResultSheet,
+        profiles: staffAnnualLeaveProfiles,
+        workResultByMonth
+      }),
+    [staffAnnualLeaveProfiles, staffWorkResultSheet, workResultByMonth]
+  );
+
+  function updateCurrentMonthWorkResultEdits(
+    updater: (current: MonthWorkResultEdits) => MonthWorkResultEdits
+  ) {
+    setWorkResultByMonth((current) => {
+      const existing = current[currentWorkResultMonthKey] ?? {
+        cells: {},
+        nightOverrides: {},
+        note: "",
+        finalized: false
+      };
+      return {
+        ...current,
+        [currentWorkResultMonthKey]: updater(existing)
+      };
+    });
+  }
+
+  function printWorkResult(target: WorkResultPrintTarget) {
+    setPrintWorkResultTarget(target);
+    setPrintOrientation("landscape");
+    window.setTimeout(() => window.print(), 50);
+  }
+
   function moveMonth(direction: -1 | 1) {
     setSelectedDate(new Date(year, month - 1 + direction, 1));
   }
@@ -832,13 +966,14 @@ export default function App() {
       setPrintSchedule(false);
       setPrintAllDocumentsMode(null);
       setPrintAllChecklists(false);
+      setPrintWorkResultTarget(null);
     };
     window.addEventListener("afterprint", finishPrinting);
     return () => window.removeEventListener("afterprint", finishPrinting);
   }, []);
 
   return (
-    <div className={`app print-${printOrientation} ${printCalendar ? "printing-calendar" : ""} ${printAllDocumentsMode ? "printing-all-documents" : ""} ${printAllChecklists ? "printing-all-checklists" : ""}`}>
+    <div className={`app print-${printOrientation} ${printCalendar ? "printing-calendar" : ""} ${printAllDocumentsMode ? "printing-all-documents" : ""} ${printAllChecklists ? "printing-all-checklists" : ""} ${printWorkResultTarget ? "printing-work-result" : ""}`}>
       <aside className="sidebar no-print">
         <div className="brand">
           <img src={appIcon} alt="약제팀 업무 앱 아이콘" />
@@ -849,6 +984,7 @@ export default function App() {
         </div>
         <nav className="nav-tabs">
           <TabButton active={activeTab === "schedule"} onClick={() => setActiveTab("schedule")} icon={<CalendarDays />} label="근무표" />
+          <TabButton active={activeTab === "workResult"} onClick={() => setActiveTab("workResult")} icon={<ClipboardList />} label="근무결과표" />
           <TabButton active={activeTab === "assignment"} onClick={() => setActiveTab("assignment")} icon={<Users />} label="업무 분장" />
           <TabButton active={activeTab === "documents"} onClick={() => setActiveTab("documents")} icon={<FileText />} label="월말 결재 서류" />
           <TabButton active={activeTab === "checklists"} onClick={() => setActiveTab("checklists")} icon={<CheckSquare />} label="체크리스트" />
@@ -918,6 +1054,20 @@ export default function App() {
             nightPharmacistTurnDate={nightPharmacistTurnDate}
             setNightPharmacistTurnDate={setNightPharmacistTurnDate}
             onPrint={() => printCurrent("landscape")}
+          />
+        )}
+
+        {activeTab === "workResult" && (
+          <WorkResultTab
+            schedule={schedule}
+            sheet={staffWorkResultSheet}
+            leaveRows={staffAnnualLeaveRows}
+            monthEdits={currentMonthWorkResultEdits}
+            onUpdateMonthEdits={updateCurrentMonthWorkResultEdits}
+            leaveProfiles={staffAnnualLeaveProfiles}
+            onUpdateLeaveProfiles={setStaffAnnualLeaveProfiles}
+            printTarget={printWorkResultTarget}
+            onPrintWorkResult={printWorkResult}
           />
         )}
 
