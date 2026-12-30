@@ -419,17 +419,98 @@ export async function downloadStaffWorkResultExcel(
   return filename;
 }
 
+type PermissionHandle = FileSystemDirectoryHandle & {
+  queryPermission?: (desc?: { mode?: "read" | "readwrite" }) => Promise<PermissionState>;
+  requestPermission?: (desc?: { mode?: "read" | "readwrite" }) => Promise<PermissionState>;
+};
+
 type DirectoryPickerWindow = Window & {
   showDirectoryPicker?: (options?: {
     mode?: "read" | "readwrite";
     id?: string;
-  }) => Promise<FileSystemDirectoryHandle>;
+  }) => Promise<PermissionHandle>;
 };
 
-let cachedDirectoryHandle: FileSystemDirectoryHandle | null = null;
+export const WORK_RESULT_ROOT_FOLDER_PATH = "H:\\조제실 총괄\\업무분장및근무표\\근무표";
+
+const FOLDER_DB_NAME = "pharmacy-work-result-folder-db";
+const FOLDER_STORE_NAME = "handles";
+const FOLDER_HANDLE_KEY = "root-folder";
+
+let cachedDirectoryHandle: PermissionHandle | null = null;
+
+function openFolderDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(FOLDER_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(FOLDER_STORE_NAME)) {
+        req.result.createObjectStore(FOLDER_STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function loadSavedDirectoryHandle(): Promise<PermissionHandle | null> {
+  if (cachedDirectoryHandle) return cachedDirectoryHandle;
+  if (typeof indexedDB === "undefined") return null;
+  try {
+    const db = await openFolderDb();
+    const handle = await new Promise<PermissionHandle | null>((resolve, reject) => {
+      const tx = db.transaction(FOLDER_STORE_NAME, "readonly");
+      const req = tx.objectStore(FOLDER_STORE_NAME).get(FOLDER_HANDLE_KEY);
+      req.onsuccess = () => resolve((req.result as PermissionHandle | undefined) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    cachedDirectoryHandle = handle;
+    return handle;
+  } catch {
+    return null;
+  }
+}
+
+async function persistDirectoryHandle(handle: PermissionHandle): Promise<void> {
+  cachedDirectoryHandle = handle;
+  if (typeof indexedDB === "undefined") return;
+  try {
+    const db = await openFolderDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(FOLDER_STORE_NAME, "readwrite");
+      tx.objectStore(FOLDER_STORE_NAME).put(handle, FOLDER_HANDLE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function getConnectedWorkResultFolderName(): Promise<string> {
+  const handle = await loadSavedDirectoryHandle();
+  return handle?.name ?? "";
+}
 
 export function isFolderSaveSupported(): boolean {
   return typeof (window as DirectoryPickerWindow).showDirectoryPicker === "function";
+}
+
+export function expectedWorkResultSavePath(year: number, month: number): string {
+  return `${WORK_RESULT_ROOT_FOLDER_PATH}\\${year}년\\${workResultExcelFilename(year, month)}`;
+}
+
+async function ensureWritePermission(handle: PermissionHandle): Promise<boolean> {
+  if (typeof handle.queryPermission === "function") {
+    const status = await handle.queryPermission({ mode: "readwrite" });
+    if (status === "granted") return true;
+  }
+  if (typeof handle.requestPermission === "function") {
+    const status = await handle.requestPermission({ mode: "readwrite" });
+    return status === "granted";
+  }
+  return true;
 }
 
 export async function saveStaffWorkResultToFolder(
@@ -437,32 +518,62 @@ export async function saveStaffWorkResultToFolder(
   leaveRows: StaffAnnualLeaveRow[],
   schedule: MonthSchedule,
   forcePickNewFolder = false
-): Promise<{ savedToFolder: boolean; folderName?: string; filename: string }> {
+): Promise<{
+  savedToFolder: boolean;
+  folderName?: string;
+  yearFolderName: string;
+  filename: string;
+}> {
   const picker = (window as DirectoryPickerWindow).showDirectoryPicker;
   const filename = workResultExcelFilename(sheet.year, sheet.month);
+  const yearFolderName = `${sheet.year}년`;
 
   if (typeof picker !== "function") {
     await downloadStaffWorkResultExcel(sheet, leaveRows, schedule);
-    return { savedToFolder: false, filename };
+    return { savedToFolder: false, yearFolderName, filename };
   }
 
-  const dirHandle =
-    !forcePickNewFolder && cachedDirectoryHandle
-      ? cachedDirectoryHandle
-      : await picker({ mode: "readwrite", id: "pharmacy-work-result-folder" });
+  let rootHandle = forcePickNewFolder ? null : await loadSavedDirectoryHandle();
 
-  cachedDirectoryHandle = dirHandle;
+  // 이전에 특정 연도 폴더(예: 2026년)만 선택했는데 다른 연도(예: 2027년)를 저장하려는 경우 상위 '근무표' 폴더 재선택 유도
+  if (
+    rootHandle &&
+    /^\d{4}년$/.test(rootHandle.name) &&
+    rootHandle.name !== yearFolderName
+  ) {
+    rootHandle = null;
+  }
+
+  if (rootHandle) {
+    const allowed = await ensureWritePermission(rootHandle);
+    if (!allowed) rootHandle = null;
+  }
+
+  if (!rootHandle) {
+    rootHandle = await picker({ mode: "readwrite", id: "pharmacy-work-result-folder" });
+    await persistDirectoryHandle(rootHandle);
+  }
+
+  // 선택한 폴더가 이미 '{YYYY}년'이면 그 폴더에 바로 저장, 상위 '근무표' 폴더이면 '{YYYY}년' 하위 폴더 자동 생성/진입
+  const targetDir =
+    rootHandle.name === yearFolderName
+      ? rootHandle
+      : await rootHandle.getDirectoryHandle(yearFolderName, { create: true });
 
   const workbook = await buildStaffWorkResultWorkbook(sheet, leaveRows, schedule);
   const buffer = await workbook.xlsx.writeBuffer();
-  const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
+  const fileHandle = await targetDir.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();
   await writable.write(new Uint8Array(buffer));
   await writable.close();
 
   return {
     savedToFolder: true,
-    folderName: dirHandle.name,
+    folderName:
+      rootHandle.name === yearFolderName
+        ? rootHandle.name
+        : `${rootHandle.name}\\${yearFolderName}`,
+    yearFolderName,
     filename
   };
 }

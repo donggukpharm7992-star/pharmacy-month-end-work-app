@@ -27,9 +27,11 @@
 | `src/domain/documents.ts` | 월말 서류와 체크리스트 출력 묶음 |
 | `src/domain/assignmentViews.ts` | 업무 분장 하위 탭과 출력 단위 |
 | `src/domain/pharmacistAssignment.ts` | `약제팀 업무분장_2026.xlsx` 기반 약사 업무 분장 틀과 편집 가능 칸 |
-| `src/domain/workResult.ts` | 직원 근무 결과표(근무표 연동, 나이트 11h/8h 올림 정산) 및 입사일 기준 직원 연차 현황 계산 |
-| `src/workResultExcel.ts` | 직원 근무 결과표·연차 현황 `.xlsx` 생성 및 폴더 저장 |
-| `src/components/WorkResultTab.tsx` | 근무결과표(직원 근무 결과표 / 약사 근무 결과표) 화면 및 인쇄·저장 UI |
+| `src/domain/workResult.ts` | 직원 근무 결과표(근무표 연동, 입사일 빠른 순 N/D 정렬, 나이트 11h/8h 올림 전월이월 자동 연계) 및 직원 연차 현황(11월 잔여 기준·입사일 이전 off 자동 처리) |
+| `src/domain/schedulePortal.ts` | 월별 공유 신청 링크(`?mode=portal&month=YYYY-MM`) 및 관리자 승인 → 근무 결과표 즉시 반영 규칙 |
+| `src/workResultExcel.ts` | 원본 `위탁직원 근태현황 월보` 양식(수식·결재·나이트 정산 포함) + `직원 연차 현황` `.xlsx` 생성 및 폴더 저장 |
+| `src/components/WorkResultTab.tsx` | 근무결과표(직원·약사), 월별 신청 링크, 관리자 승인 패널, 인쇄·폴더 저장 UI |
+| `src/components/SchedulePortalView.tsx` | 월별 근무표 확인 및 직원·약사 휴가/당직/신입교육 신청 포털 화면 |
 | `src/storage.ts` | localStorage 기반 편집값 저장 |
 | `src/App.tsx` | 탭, 월 선택, 편집 UI, 출력 버튼 |
 

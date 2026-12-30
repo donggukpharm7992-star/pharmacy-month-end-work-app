@@ -12,7 +12,7 @@ import {
   RotateCcw,
   X
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MonthSchedule } from "../domain/schedule";
 import {
   buildMonthlyPortalUrl,
@@ -34,8 +34,11 @@ import {
 import { isViewerMode } from "../storage";
 import {
   downloadStaffWorkResultExcel,
+  expectedWorkResultSavePath,
+  getConnectedWorkResultFolderName,
   isFolderSaveSupported,
-  saveStaffWorkResultToFolder
+  saveStaffWorkResultToFolder,
+  WORK_RESULT_ROOT_FOLDER_PATH
 } from "../workResultExcel";
 
 export type WorkResultSubTab = "staff" | "pharmacist";
@@ -103,6 +106,12 @@ export function WorkResultTab({
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [connectedFolderName, setConnectedFolderName] = useState("");
+
+  useEffect(() => {
+    void getConnectedWorkResultFolderName().then((name) => {
+      if (name) setConnectedFolderName(name);
+    });
+  }, []);
 
   const portalUrl = buildMonthlyPortalUrl(window.location.href, sheet.year, sheet.month);
   const currentMonthKey = `${sheet.year}-${String(sheet.month).padStart(2, "0")}`;
@@ -253,9 +262,10 @@ export function WorkResultTab({
         forcePickNewFolder
       );
       if (result.savedToFolder) {
-        setConnectedFolderName(result.folderName ?? "");
+        const savedRoot = await getConnectedWorkResultFolderName();
+        setConnectedFolderName(savedRoot || result.folderName || "");
         setStatusMessage(
-          `폴더 [${result.folderName}]에 "${result.filename}" 파일을 저장했습니다.`
+          `[${result.folderName}] 폴더에 "${result.filename}" 파일을 자동 저장했습니다.`
         );
       } else {
         setStatusMessage(
@@ -657,17 +667,17 @@ export function WorkResultTab({
                   {savingFolder
                     ? "저장 중..."
                     : connectedFolderName
-                      ? `폴더에 저장 (${connectedFolderName})`
-                      : "폴더에 저장 (.xlsx)"}
+                      ? `${sheet.year}년 폴더에 저장 (${connectedFolderName})`
+                      : `${sheet.year}년 폴더에 저장 (.xlsx)`}
                 </button>
-                {folderApiSupported && connectedFolderName && (
+                {folderApiSupported && (
                   <button
                     type="button"
                     className="quiet"
                     disabled={savingFolder}
                     onClick={() => handleSaveToFolder(true)}
                   >
-                    폴더 변경
+                    {connectedFolderName ? "저장 폴더 변경" : "근무표 폴더 연결"}
                   </button>
                 )}
                 <button
@@ -679,6 +689,15 @@ export function WorkResultTab({
                   <Download size={15} /> {downloadingExcel ? "생성 중..." : "엑셀 다운로드"}
                 </button>
               </div>
+            </div>
+
+            <div className="wr-folder-hint">
+              <strong>자동 저장 경로:</strong>{" "}
+              <code>{expectedWorkResultSavePath(sheet.year, sheet.month)}</code>{" "}
+              <span>
+                (최초 1회 상위 <code>{WORK_RESULT_ROOT_FOLDER_PATH}</code> 폴더를 연결하면 연도 변경 시{" "}
+                <code>2026년 · 2027년 · 2028년</code> 하위 폴더가 자동 생성되어 저장됩니다.)
+              </span>
             </div>
 
             {statusMessage && (
