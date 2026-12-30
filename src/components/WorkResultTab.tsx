@@ -2,12 +2,15 @@ import {
   Check,
   CheckCircle2,
   ClipboardPaste,
+  CloudUpload,
   Copy,
   Download,
   Edit3,
   ExternalLink,
   FolderOutput,
   Link2,
+  LogIn,
+  LogOut,
   Printer,
   RotateCcw,
   X
@@ -20,6 +23,15 @@ import {
   PORTAL_REQUEST_TYPE_LABELS,
   ScheduleChangeRequest
 } from "../domain/schedulePortal";
+import {
+  confirmationDocId,
+  findEmailByMemberId,
+  normalizeEmail,
+  resolveRowConfirmationStatus,
+  StaffEmailMapping,
+  StaffWorkConfirmation
+} from "../domain/workConfirmation";
+import { AuthUserSummary } from "../firebaseSync";
 import {
   ATTENDANCE_CODE_OPTIONS,
   AttendanceCode,
@@ -64,6 +76,19 @@ type WorkResultTabProps = {
   onImportRequest: (request: ScheduleChangeRequest) => void;
   pharmacistFinalized: boolean;
   onTogglePharmacistFinalized: (next: boolean) => void;
+  firebaseReady: boolean;
+  authUser: AuthUserSummary | null;
+  onSignInGoogle: () => Promise<void>;
+  onSignOutGoogle: () => Promise<void>;
+  confirmations: Record<string, StaffWorkConfirmation>;
+  emailMappings: Record<string, StaffEmailMapping>;
+  onUpdateEmailMapping: (
+    memberId: string,
+    memberName: string,
+    role: "N" | "D",
+    email: string
+  ) => Promise<void>;
+  onPublishMonthToCloud: () => Promise<void>;
 };
 
 function attendanceCellClass(code: AttendanceCode, isHolidayOrSun: boolean, isSat: boolean): string {
@@ -99,13 +124,37 @@ export function WorkResultTab({
   onRejectRequest,
   onImportRequest,
   pharmacistFinalized,
-  onTogglePharmacistFinalized
+  onTogglePharmacistFinalized,
+  firebaseReady,
+  authUser,
+  onSignInGoogle,
+  onSignOutGoogle,
+  confirmations,
+  emailMappings,
+  onUpdateEmailMapping,
+  onPublishMonthToCloud
 }: WorkResultTabProps) {
   const [subTab, setSubTab] = useState<WorkResultSubTab>("staff");
   const [savingFolder, setSavingFolder] = useState(false);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [publishingCloud, setPublishingCloud] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [connectedFolderName, setConnectedFolderName] = useState("");
+
+  const currentMonthKey = `${sheet.year}-${String(sheet.month).padStart(2, "0")}`;
+  const confirmStats = sheet.rows.reduce(
+    (acc, row) => {
+      const st = resolveRowConfirmationStatus(
+        row,
+        confirmations[confirmationDocId(currentMonthKey, row.member.id)]
+      ).state;
+      if (st === "confirmed") acc.confirmed += 1;
+      else if (st === "needs_reconfirm") acc.reconfirm += 1;
+      else acc.unconfirmed += 1;
+      return acc;
+    },
+    { confirmed: 0, reconfirm: 0, unconfirmed: 0 }
+  );
 
   useEffect(() => {
     void getConnectedWorkResultFolderName().then((name) => {
@@ -114,7 +163,6 @@ export function WorkResultTab({
   }, []);
 
   const portalUrl = buildMonthlyPortalUrl(window.location.href, sheet.year, sheet.month);
-  const currentMonthKey = `${sheet.year}-${String(sheet.month).padStart(2, "0")}`;
   const staffMonthRequests = portalRequests.filter(
     (r) => r.monthKey === currentMonthKey && r.group === "staff"
   );
@@ -341,13 +389,59 @@ export function WorkResultTab({
           </p>
         </div>
         <div className="wr-portal-bar-actions">
+          <span className="wr-confirm-summary-pill">
+            직원 확인 {confirmStats.confirmed}/{sheet.rows.length}명
+            {confirmStats.reconfirm > 0 ? ` · 재확인 ${confirmStats.reconfirm}명` : ""}
+          </span>
+          {firebaseReady &&
+            (authUser ? (
+              <>
+                <button
+                  type="button"
+                  className="wr-save-btn"
+                  disabled={publishingCloud}
+                  onClick={async () => {
+                    setPublishingCloud(true);
+                    try {
+                      await onPublishMonthToCloud();
+                      setStatusMessage(
+                        `${sheet.year}년 ${sheet.month}월 직원 근무 결과표를 공유 링크에 최신 반영했습니다.`
+                      );
+                    } catch {
+                      setStatusMessage("클라우드 반영 중 오류가 발생했습니다. 관리자 계정 권한을 확인해 주세요.");
+                    } finally {
+                      setPublishingCloud(false);
+                    }
+                  }}
+                >
+                  <CloudUpload size={15} /> {publishingCloud ? "반영 중..." : "공유 링크에 결과표 게시"}
+                </button>
+                <button type="button" className="quiet" onClick={() => void onSignOutGoogle()}>
+                  <LogOut size={14} /> {authUser.displayName} 로그아웃
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="wr-primary-btn"
+                onClick={async () => {
+                  try {
+                    await onSignInGoogle();
+                  } catch {
+                    setStatusMessage("Google 로그인에 실패했습니다.");
+                  }
+                }}
+              >
+                <LogIn size={15} /> 관리자 Google 로그인
+              </button>
+            ))}
           <a
             href={portalUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="wr-portal-link-btn"
           >
-            <ExternalLink size={15} /> 월별 신청 링크 열기
+            <ExternalLink size={15} /> 월별 신청·확인 링크 열기
           </a>
           <button type="button" className="quiet" onClick={handleCopyPortalLink}>
             <Copy size={15} /> 링크 복사
@@ -787,6 +881,7 @@ export function WorkResultTab({
                     })}
                     <th colSpan={10} className="col-summary-group">월 간 근 무 현 황</th>
                     <th colSpan={6} className="col-night-group">나이트 정산 (11h / 8h 올림)</th>
+                    <th rowSpan={2} className="col-confirm">직원 확인</th>
                   </tr>
                   <tr>
                     {schedule.days.map((day) => {
@@ -957,6 +1052,29 @@ export function WorkResultTab({
                             <td className="col-night muted"></td>
                           </>
                         )}
+
+                        {(() => {
+                          const conf =
+                            confirmations[confirmationDocId(currentMonthKey, row.member.id)];
+                          const st = resolveRowConfirmationStatus(row, conf);
+                          return (
+                            <td className="col-confirm">
+                              {st.state === "confirmed" ? (
+                                <span
+                                  className="wr-confirm-badge confirmed"
+                                  title={`${conf?.confirmedByEmail ?? ""} · ${st.confirmedAtLabel}`}
+                                >
+                                  확인 완료
+                                  {st.confirmedAtLabel ? ` (${st.confirmedAtLabel})` : ""}
+                                </span>
+                              ) : st.state === "needs_reconfirm" ? (
+                                <span className="wr-confirm-badge reconfirm">재확인 필요</span>
+                              ) : (
+                                <span className="wr-confirm-badge pending">미확인</span>
+                              )}
+                            </td>
+                          );
+                        })()}
                       </tr>
                     );
                   })}
@@ -984,7 +1102,7 @@ export function WorkResultTab({
                     </td>
                     <th rowSpan={4} className="wr-sign-head">결<br />재</th>
                     <th colSpan={2} className="wr-sign-title">유니에스</th>
-                    <th colSpan={3} className="wr-sign-title">약제팀</th>
+                    <th colSpan={4} className="wr-sign-title">약제팀</th>
                   </tr>
                   <tr>
                     <th colSpan={2}>휴가자(OFF)수</th>
@@ -992,7 +1110,7 @@ export function WorkResultTab({
                       <td key={`o-${item.day}`}>{item.off}</td>
                     ))}
                     <td colSpan={2} rowSpan={3} className="wr-sign-box"></td>
-                    <td colSpan={3} rowSpan={3} className="wr-sign-box"></td>
+                    <td colSpan={4} rowSpan={3} className="wr-sign-box"></td>
                   </tr>
                   <tr>
                     <th colSpan={2}>결 원 수</th>
@@ -1048,6 +1166,7 @@ export function WorkResultTab({
                     <th>전월 누적 사용</th>
                     <th>당월 사용</th>
                     <th>잔여 연차</th>
+                    <th className="no-print">Google 이메일 (확인 매핑)</th>
                     <th>비고</th>
                   </tr>
                 </thead>
@@ -1120,6 +1239,32 @@ export function WorkResultTab({
                           }
                         >
                           {item.isNight ? "" : formatLeaveNumber(item.remainingDays)}
+                        </td>
+                        <td className="col-email no-print">
+                          {isReadOnly ? (
+                            <span>{findEmailByMemberId(emailMappings, item.member.id) || "-"}</span>
+                          ) : (
+                            <input
+                              type="email"
+                              className="wr-text-input"
+                              defaultValue={findEmailByMemberId(emailMappings, item.member.id)}
+                              key={`${item.member.id}-${findEmailByMemberId(emailMappings, item.member.id)}`}
+                              placeholder="example@gmail.com"
+                              aria-label={`${item.member.name} Google 이메일`}
+                              onBlur={(e) => {
+                                const nextEmail = normalizeEmail(e.currentTarget.value);
+                                const prevEmail = findEmailByMemberId(emailMappings, item.member.id);
+                                if (nextEmail !== prevEmail) {
+                                  void onUpdateEmailMapping(
+                                    item.member.id,
+                                    item.member.name,
+                                    item.member.role,
+                                    nextEmail
+                                  );
+                                }
+                              }}
+                            />
+                          )}
                         </td>
                         <td className="col-note">
                           {isReadOnly ? (

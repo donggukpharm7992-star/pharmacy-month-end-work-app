@@ -1,0 +1,281 @@
+import { FirebaseApp, getApps, initializeApp } from "firebase/app";
+import {
+  Auth,
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User
+} from "firebase/auth";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  Firestore,
+  getFirestore,
+  onSnapshot,
+  setDoc
+} from "firebase/firestore";
+import { ScheduleChangeRequest } from "./domain/schedulePortal";
+import {
+  normalizeEmail,
+  StaffEmailMapping,
+  StaffWorkConfirmation
+} from "./domain/workConfirmation";
+import { StaffWorkResultSheet } from "./domain/workResult";
+
+export type FirebaseWebConfig = {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId: string;
+};
+
+export type AuthUserSummary = {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+};
+
+const FIREBASE_CONFIG_STORAGE_KEY = "pharmacy-app-firebase-web-config";
+
+function readEnvFirebaseConfig(): FirebaseWebConfig | null {
+  const apiKey = import.meta.env.VITE_FIREBASE_API_KEY as string | undefined;
+  const authDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
+  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined;
+  const appId = import.meta.env.VITE_FIREBASE_APP_ID as string | undefined;
+  if (!apiKey || !authDomain || !projectId || !appId) return null;
+  return {
+    apiKey,
+    authDomain,
+    projectId,
+    storageBucket: (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined) || undefined,
+    messagingSenderId:
+      (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined) || undefined,
+    appId
+  };
+}
+
+export function getSavedFirebaseConfig(): FirebaseWebConfig | null {
+  const envCfg = readEnvFirebaseConfig();
+  if (envCfg) return envCfg;
+  try {
+    const raw = window.localStorage.getItem(FIREBASE_CONFIG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<FirebaseWebConfig>;
+    if (!parsed.apiKey || !parsed.authDomain || !parsed.projectId || !parsed.appId) {
+      return null;
+    }
+    return parsed as FirebaseWebConfig;
+  } catch {
+    return null;
+  }
+}
+
+export function saveFirebaseConfig(config: FirebaseWebConfig): void {
+  window.localStorage.setItem(FIREBASE_CONFIG_STORAGE_KEY, JSON.stringify(config));
+}
+
+export function isFirebaseConfigured(): boolean {
+  return getSavedFirebaseConfig() !== null;
+}
+
+let cachedApp: FirebaseApp | null = null;
+let cachedAuth: Auth | null = null;
+let cachedDb: Firestore | null = null;
+
+function ensureFirebase(): { app: FirebaseApp; auth: Auth; db: Firestore } | null {
+  const cfg = getSavedFirebaseConfig();
+  if (!cfg) return null;
+  if (!cachedApp) {
+    cachedApp = getApps()[0] ?? initializeApp(cfg);
+    cachedAuth = getAuth(cachedApp);
+    cachedDb = getFirestore(cachedApp);
+  }
+  return { app: cachedApp, auth: cachedAuth!, db: cachedDb! };
+}
+
+function toUserSummary(user: User | null): AuthUserSummary | null {
+  if (!user || !user.email) return null;
+  return {
+    uid: user.uid,
+    email: normalizeEmail(user.email),
+    displayName: user.displayName ?? user.email.split("@")[0],
+    photoURL: user.photoURL ?? ""
+  };
+}
+
+export function subscribeAuthUser(
+  callback: (user: AuthUserSummary | null) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb) {
+    callback(null);
+    return () => {};
+  }
+  return onAuthStateChanged(fb.auth, (user) => {
+    callback(toUserSummary(user));
+  });
+}
+
+export async function signInWithGoogle(): Promise<AuthUserSummary | null> {
+  const fb = ensureFirebase();
+  if (!fb) {
+    throw new Error("Firebase가 아직 연결되지 않았습니다.");
+  }
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  const result = await signInWithPopup(fb.auth, provider);
+  return toUserSummary(result.user);
+}
+
+export async function signOutGoogle(): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  await signOut(fb.auth);
+}
+
+export function subscribeConfirmations(
+  callback: (confirmations: Record<string, StaffWorkConfirmation>) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb) return () => {};
+  return onSnapshot(
+    collection(fb.db, "workConfirmations"),
+    (snap) => {
+      const next: Record<string, StaffWorkConfirmation> = {};
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as StaffWorkConfirmation;
+        if (data?.id) next[data.id] = data;
+      });
+      callback(next);
+    },
+    () => {
+      // ignore permission/offline errors gracefully
+    }
+  );
+}
+
+export async function writeConfirmationToCloud(
+  confirmation: StaffWorkConfirmation
+): Promise<boolean> {
+  const fb = ensureFirebase();
+  if (!fb) return false;
+  await setDoc(doc(fb.db, "workConfirmations", confirmation.id), confirmation);
+  return true;
+}
+
+export function subscribeEmailMappings(
+  callback: (mappings: Record<string, StaffEmailMapping>) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb) return () => {};
+  return onSnapshot(
+    collection(fb.db, "staffEmailMappings"),
+    (snap) => {
+      const next: Record<string, StaffEmailMapping> = {};
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as StaffEmailMapping;
+        if (data?.email) next[normalizeEmail(data.email)] = data;
+      });
+      callback(next);
+    },
+    () => {}
+  );
+}
+
+export async function writeEmailMappingToCloud(
+  mapping: StaffEmailMapping
+): Promise<boolean> {
+  const fb = ensureFirebase();
+  if (!fb) return false;
+  const emailKey = normalizeEmail(mapping.email);
+  await setDoc(doc(fb.db, "staffEmailMappings", emailKey), {
+    ...mapping,
+    email: emailKey
+  });
+  return true;
+}
+
+export async function deleteEmailMappingFromCloud(email: string): Promise<boolean> {
+  const fb = ensureFirebase();
+  if (!fb) return false;
+  await deleteDoc(doc(fb.db, "staffEmailMappings", normalizeEmail(email)));
+  return true;
+}
+
+export function subscribePortalRequests(
+  callback: (requests: ScheduleChangeRequest[]) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb) return () => {};
+  return onSnapshot(
+    collection(fb.db, "portalRequests"),
+    (snap) => {
+      const list: ScheduleChangeRequest[] = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as ScheduleChangeRequest;
+        if (data?.id) list.push(data);
+      });
+      list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      callback(list);
+    },
+    () => {}
+  );
+}
+
+export async function writePortalRequestToCloud(
+  request: ScheduleChangeRequest & { createdByEmail?: string; createdByUid?: string }
+): Promise<boolean> {
+  const fb = ensureFirebase();
+  if (!fb) return false;
+  await setDoc(doc(fb.db, "portalRequests", request.id), request);
+  return true;
+}
+
+export async function publishWorkResultMonthToCloud(
+  monthKey: string,
+  sheet: StaffWorkResultSheet,
+  updatedByEmail: string
+): Promise<boolean> {
+  const fb = ensureFirebase();
+  if (!fb) return false;
+  await setDoc(doc(fb.db, "workResultMonths", monthKey), {
+    monthKey,
+    year: sheet.year,
+    month: sheet.month,
+    sheet,
+    updatedAt: new Date().toISOString(),
+    updatedByEmail: normalizeEmail(updatedByEmail)
+  });
+  return true;
+}
+
+export function subscribePublishedWorkResultMonth(
+  monthKey: string,
+  callback: (sheet: StaffWorkResultSheet | null) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb) {
+    callback(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(fb.db, "workResultMonths", monthKey),
+    (docSnap) => {
+      if (!docSnap.exists()) {
+        callback(null);
+        return;
+      }
+      const data = docSnap.data() as { sheet?: StaffWorkResultSheet };
+      callback(data?.sheet ?? null);
+    },
+    () => {
+      callback(null);
+    }
+  );
+}

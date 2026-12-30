@@ -1,0 +1,382 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — pharmacy-month-end-work-app
+// ===============================================================
+//
+// 1. Document: appConfig/admins
+//    Fields:
+//      - adminEmails: list<string> (required, lowercase email strings)
+//    Access:
+//      - Read: authenticated users with a non-empty email claim
+//      - Write: denied from client (managed only via Firebase Console/CLI/Admin SDK)
+//
+// 2. Collection: staffEmailMappings/{email}
+//    Document ID: normalized lowercase email string
+//    Fields:
+//      - email: string (required, immutable on update, == doc ID, lowercase valid email, <= 120 chars)
+//      - memberId: string (required, 1..64 chars, e.g. "D:김서훈" or "N:고우리")
+//      - memberName: string (required, 1..40 chars)
+//      - role: string (required, "N" | "D")
+//      - linkedAt: string (required, 1..40 chars)
+//      - linkedByUid: string | null (optional, <= 128 chars)
+//    Access:
+//      - Read: authenticated users
+//      - Create: admin OR authenticated user self-binding their own lowercase email (one-time)
+//      - Update / Delete: admin only
+//
+// 3. Collection: workResultMonths/{monthKey}
+//    Document ID: YYYY-MM
+//    Fields:
+//      - monthKey: string (required, immutable on update, == doc ID, matches YYYY-MM)
+//      - year: int (required, 2000..2100)
+//      - month: int (required, 1..12)
+//      - sheet: map (required, <= 200 top-level keys)
+//      - updatedAt: string (required, 1..40 chars)
+//      - updatedByEmail: string (required, valid email, <= 120 chars)
+//    Access:
+//      - Read: authenticated users
+//      - Create / Update / Delete: admin only
+//
+// 4. Collection: workConfirmations/{docId}
+//    Document ID: ${monthKey}__${memberId}
+//    Fields:
+//      - id: string (required, immutable on update, == doc ID, == monthKey + "__" + memberId)
+//      - monthKey: string (required, immutable on update, matches YYYY-MM)
+//      - memberId: string (required, immutable on update, 1..64 chars)
+//      - memberName: string (required, 1..40 chars)
+//      - confirmedByEmail: string (required, lowercase valid email, <= 120 chars)
+//      - confirmedByName: string (required, 1..60 chars)
+//      - confirmedByUid: string (required, 1..128 chars)
+//      - confirmedAt: string (required, 1..40 chars)
+//      - snapshotHash: string (required, 1..128 chars)
+//    Access:
+//      - Read: authenticated users
+//      - Create / Update: admin OR authenticated employee whose staffEmailMappings/{email}
+//        matches memberId and whose auth email/uid match confirmedByEmail/confirmedByUid
+//      - Delete: admin only
+//
+// 5. Collection: portalRequests/{requestId}
+//    Document ID: requestId
+//    Fields:
+//      - id: string (required, immutable on update, == requestId, 1..128 chars)
+//      - monthKey: string (required, immutable on update, matches YYYY-MM)
+//      - group: string (required, immutable on update, "staff" | "pharmacist")
+//      - staffRole: string | null (optional, "N" | "D")
+//      - requesterName: string (required, immutable on update, 1..40 chars)
+//      - swapTargetName: string | null (optional, <= 40 chars)
+//      - dateKey: string (required, immutable on update, 1..32 chars)
+//      - requestType: string (required, immutable on update, 1..60 chars)
+//      - reason: string (required, 0..300 chars)
+//      - status: string (required, "pending" | "approved" | "rejected")
+//      - createdAt: string (required, immutable on update, 1..40 chars)
+//      - createdByEmail: string | null (optional in schema, required on create, lowercase valid email, <= 120 chars)
+//      - createdByUid: string | null (optional in schema, required on create, 1..128 chars)
+//      - decidedAt: string | null (optional, <= 40 chars)
+//    Access:
+//      - Read: authenticated users
+//      - Create: authenticated user with status == "pending", own uid, own lowercase email
+//      - Update / Delete: admin only
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAuthenticatedWithEmail() {
+      return isAuthenticated() &&
+             request.auth.token.email != null &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() > 0;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticatedWithEmail() &&
+             exists(/databases/$(database)/documents/appConfig/admins) &&
+             get(/databases/$(database)/documents/appConfig/admins).data.adminEmails is list &&
+             userEmail() in get(/databases/$(database)/documents/appConfig/admins).data.adminEmails;
+    }
+
+    function uidUnchanged(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == request.auth.uid;
+    }
+
+    function uidNotModified(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == resource.data[field];
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 120 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidLowercaseEmail(email) {
+      return isValidEmail(email) && email == email.lower();
+    }
+
+    function isValidMonthKey(monthKey) {
+      return monthKey is string &&
+             monthKey.matches("^\\d{4}-(0[1-9]|1[0-2])$");
+    }
+
+    function isConfirmedSelf(data) {
+      return isAuthenticatedWithEmail() &&
+             userEmail() == data.confirmedByEmail &&
+             request.auth.uid == data.confirmedByUid &&
+             exists(/databases/$(database)/documents/staffEmailMappings/$(userEmail())) &&
+             get(/databases/$(database)/documents/staffEmailMappings/$(userEmail())).data.memberId == data.memberId;
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update)
+    // ===============================================================
+
+    function isValidStaffEmailMapping(data, emailDocId) {
+      return hasRequiredFields(data, ['email', 'memberId', 'memberName', 'role', 'linkedAt']) &&
+             hasOnlyAllowedFields(data, ['email', 'memberId', 'memberName', 'role', 'linkedAt', 'linkedByUid']) &&
+             isValidLowercaseEmail(data.email) &&
+             data.email == emailDocId &&
+             isNonEmptyString(data.memberId, 64) &&
+             isNonEmptyString(data.memberName, 40) &&
+             data.role in ['N', 'D'] &&
+             isNonEmptyString(data.linkedAt, 40) &&
+             isValidOptionalString(data, 'linkedByUid', 1, 128);
+    }
+
+    function isValidWorkResultMonth(data, monthKeyDocId) {
+      return hasRequiredFields(data, ['monthKey', 'year', 'month', 'sheet', 'updatedAt', 'updatedByEmail']) &&
+             hasOnlyAllowedFields(data, ['monthKey', 'year', 'month', 'sheet', 'updatedAt', 'updatedByEmail']) &&
+             isValidMonthKey(data.monthKey) &&
+             data.monthKey == monthKeyDocId &&
+             data.year is int && data.year >= 2000 && data.year <= 2100 &&
+             data.month is int && data.month >= 1 && data.month <= 12 &&
+             data.sheet is map && data.sheet.keys().size() <= 200 &&
+             isNonEmptyString(data.updatedAt, 40) &&
+             isValidEmail(data.updatedByEmail);
+    }
+
+    function isValidWorkConfirmation(data, docId) {
+      return hasRequiredFields(data, [
+               'id',
+               'monthKey',
+               'memberId',
+               'memberName',
+               'confirmedByEmail',
+               'confirmedByName',
+               'confirmedByUid',
+               'confirmedAt',
+               'snapshotHash'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id',
+               'monthKey',
+               'memberId',
+               'memberName',
+               'confirmedByEmail',
+               'confirmedByName',
+               'confirmedByUid',
+               'confirmedAt',
+               'snapshotHash'
+             ]) &&
+             isNonEmptyString(data.id, 80) &&
+             data.id == docId &&
+             isValidMonthKey(data.monthKey) &&
+             isNonEmptyString(data.memberId, 64) &&
+             docId == data.monthKey + '__' + data.memberId &&
+             isNonEmptyString(data.memberName, 40) &&
+             isValidLowercaseEmail(data.confirmedByEmail) &&
+             isNonEmptyString(data.confirmedByName, 60) &&
+             isNonEmptyString(data.confirmedByUid, 128) &&
+             isNonEmptyString(data.confirmedAt, 40) &&
+             isNonEmptyString(data.snapshotHash, 128);
+    }
+
+    function isValidPortalRequest(data, requestId) {
+      return hasRequiredFields(data, [
+               'id',
+               'monthKey',
+               'group',
+               'requesterName',
+               'dateKey',
+               'requestType',
+               'reason',
+               'status',
+               'createdAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id',
+               'monthKey',
+               'group',
+               'staffRole',
+               'requesterName',
+               'swapTargetName',
+               'dateKey',
+               'requestType',
+               'reason',
+               'status',
+               'createdAt',
+               'createdByEmail',
+               'createdByUid',
+               'decidedAt'
+             ]) &&
+             isNonEmptyString(data.id, 128) &&
+             data.id == requestId &&
+             isValidMonthKey(data.monthKey) &&
+             data.group in ['staff', 'pharmacist'] &&
+             (!('staffRole' in data) || data.staffRole == null || data.staffRole in ['N', 'D']) &&
+             isNonEmptyString(data.requesterName, 40) &&
+             isValidOptionalString(data, 'swapTargetName', 0, 40) &&
+             isNonEmptyString(data.dateKey, 32) &&
+             isNonEmptyString(data.requestType, 60) &&
+             isBoundedString(data.reason, 0, 300) &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             isNonEmptyString(data.createdAt, 40) &&
+             (!('createdByEmail' in data) || data.createdByEmail == null || isValidLowercaseEmail(data.createdByEmail)) &&
+             isValidOptionalString(data, 'createdByUid', 1, 128) &&
+             isValidOptionalString(data, 'decidedAt', 0, 40);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Admin configuration (client read-only; managed via Console/CLI/Admin SDK)
+    match /appConfig/admins {
+      allow read: if isAuthenticatedWithEmail();
+      allow write: if false;
+    }
+
+    // 2. Staff Google email -> memberId mapping
+    match /staffEmailMappings/{email} {
+      allow read: if isAuthenticated();
+
+      allow create: if isValidStaffEmailMapping(request.resource.data, email) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isAuthenticatedWithEmail() &&
+                           userEmail() == email &&
+                           (!('linkedByUid' in request.resource.data) ||
+                            request.resource.data.linkedByUid == null ||
+                            request.resource.data.linkedByUid == request.auth.uid)
+                         )
+                       );
+
+      allow update: if isAdmin() &&
+                       isValidStaffEmailMapping(request.resource.data, email) &&
+                       areImmutableFieldsUnchanged(['email']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 3. Admin-published monthly work result snapshots
+    match /workResultMonths/{monthKey} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAdmin() &&
+                       isValidWorkResultMonth(request.resource.data, monthKey);
+
+      allow update: if isAdmin() &&
+                       isValidWorkResultMonth(request.resource.data, monthKey) &&
+                       areImmutableFieldsUnchanged(['monthKey']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 4. Employee monthly work confirmations (strictly self-row or admin)
+    match /workConfirmations/{docId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isValidWorkConfirmation(request.resource.data, docId) &&
+                       (isAdmin() || isConfirmedSelf(request.resource.data));
+
+      allow update: if isValidWorkConfirmation(request.resource.data, docId) &&
+                       areImmutableFieldsUnchanged(['id', 'monthKey', 'memberId']) &&
+                       (isAdmin() || isConfirmedSelf(request.resource.data));
+
+      allow delete: if isAdmin();
+    }
+
+    // 5. Employee & pharmacist schedule/swap requests
+    match /portalRequests/{requestId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticatedWithEmail() &&
+                       isValidPortalRequest(request.resource.data, requestId) &&
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.createdByUid == request.auth.uid &&
+                       request.resource.data.createdByEmail == userEmail() &&
+                       (!('decidedAt' in request.resource.data) ||
+                        request.resource.data.decidedAt == null ||
+                        request.resource.data.decidedAt == '');
+
+      allow update: if isAdmin() &&
+                       isValidPortalRequest(request.resource.data, requestId) &&
+                       areImmutableFieldsUnchanged([
+                         'id',
+                         'monthKey',
+                         'group',
+                         'requesterName',
+                         'dateKey',
+                         'requestType',
+                         'createdAt',
+                         'createdByEmail',
+                         'createdByUid'
+                       ]);
+
+      allow delete: if isAdmin();
+    }
+
+    // 6. Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

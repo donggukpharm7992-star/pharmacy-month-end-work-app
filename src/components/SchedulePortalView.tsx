@@ -1,10 +1,14 @@
 import {
   ArrowLeft,
   CalendarDays,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
-  Send
+  LogIn,
+  LogOut,
+  Send,
+  UserCheck
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { buildScheduleWeeks, MonthSchedule } from "../domain/schedule";
@@ -15,13 +19,30 @@ import {
   PortalRequestType,
   ScheduleChangeRequest
 } from "../domain/schedulePortal";
-import { StaffWorkRole, workResultMonthKey } from "../domain/workResult";
+import {
+  computeRowConfirmationHash,
+  confirmationDocId,
+  findMappingByEmail,
+  normalizeEmail,
+  resolveRowConfirmationStatus,
+  StaffEmailMapping,
+  StaffWorkConfirmation
+} from "../domain/workConfirmation";
+import {
+  ROLE_LABELS,
+  StaffWorkResultRow,
+  StaffWorkResultSheet,
+  StaffWorkRole,
+  workResultMonthKey
+} from "../domain/workResult";
+import { AuthUserSummary } from "../firebaseSync";
 import { scheduleDutyRows } from "../scheduleExcel";
 
 type SchedulePortalViewProps = {
   schedule: MonthSchedule;
   scheduleSubtitle: string;
   scheduleCellEdits: Record<string, string>;
+  workResultSheet: StaffWorkResultSheet;
   nightStaffNames: string[];
   dayStaffNames: string[];
   pharmacistNames: string[];
@@ -29,21 +50,39 @@ type SchedulePortalViewProps = {
   onSubmitRequest: (request: ScheduleChangeRequest) => void;
   onMoveMonth: (direction: -1 | 1) => void;
   onReturnAdmin: () => void;
+  firebaseReady: boolean;
+  authUser: AuthUserSummary | null;
+  onSignInGoogle: () => Promise<void>;
+  onSignOutGoogle: () => Promise<void>;
+  emailMappings: Record<string, StaffEmailMapping>;
+  onBindEmailMapping: (mapping: StaffEmailMapping) => Promise<void>;
+  confirmations: Record<string, StaffWorkConfirmation>;
+  onConfirmRow: (confirmation: StaffWorkConfirmation) => Promise<void>;
 };
 
 const WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"];
+const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"];
 
 export function SchedulePortalView({
   schedule,
   scheduleSubtitle,
   scheduleCellEdits,
+  workResultSheet,
   nightStaffNames,
   dayStaffNames,
   pharmacistNames,
   requests,
   onSubmitRequest,
   onMoveMonth,
-  onReturnAdmin
+  onReturnAdmin,
+  firebaseReady,
+  authUser,
+  onSignInGoogle,
+  onSignOutGoogle,
+  emailMappings,
+  onBindEmailMapping,
+  confirmations,
+  onConfirmRow
 }: SchedulePortalViewProps) {
   const monthKey = workResultMonthKey(schedule.year, schedule.month);
   const weeks = useMemo(() => buildScheduleWeeks(schedule, false), [schedule]);
@@ -57,6 +96,72 @@ export function SchedulePortalView({
   const [requestType, setRequestType] = useState<PortalRequestType>("annual");
   const [reason, setReason] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [selectedBindMemberId, setSelectedBindMemberId] = useState("");
+  const [confirmBusyId, setConfirmBusyId] = useState("");
+
+  const myMapping = useMemo(
+    () => findMappingByEmail(emailMappings, authUser?.email),
+    [authUser?.email, emailMappings]
+  );
+
+  async function handleGoogleLogin() {
+    setAuthError("");
+    try {
+      await onSignInGoogle();
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : "Google 로그인 중 오류가 발생했습니다."
+      );
+    }
+  }
+
+  async function handleBindSelf() {
+    if (!authUser || !selectedBindMemberId) return;
+    const row = workResultSheet.rows.find((r) => r.member.id === selectedBindMemberId);
+    if (!row) return;
+    setAuthError("");
+    try {
+      await onBindEmailMapping({
+        email: normalizeEmail(authUser.email),
+        memberId: row.member.id,
+        memberName: row.member.name,
+        role: row.member.role,
+        linkedAt: new Date().toISOString(),
+        linkedByUid: authUser.uid
+      });
+      setFeedback(`${row.member.name}님과 Google 계정(${authUser.email})이 연결되었습니다.`);
+    } catch {
+      setAuthError("본인 계정 연결 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.");
+    }
+  }
+
+  async function handleConfirmMyRow(row: StaffWorkResultRow) {
+    if (!authUser || !myMapping || myMapping.memberId !== row.member.id) return;
+    setConfirmBusyId(row.member.id);
+    setAuthError("");
+    try {
+      const confirmation: StaffWorkConfirmation = {
+        id: confirmationDocId(monthKey, row.member.id),
+        monthKey,
+        memberId: row.member.id,
+        memberName: row.member.name,
+        confirmedByEmail: normalizeEmail(authUser.email),
+        confirmedByName: authUser.displayName,
+        confirmedByUid: authUser.uid,
+        confirmedAt: new Date().toISOString(),
+        snapshotHash: computeRowConfirmationHash(row)
+      };
+      await onConfirmRow(confirmation);
+      setFeedback(
+        `${schedule.year}년 ${schedule.month}월 ${row.member.name}님 근무 결과표 본인 확인이 완료되었습니다.`
+      );
+    } catch {
+      setAuthError("본인 확인 저장 중 오류가 발생했습니다.");
+    } finally {
+      setConfirmBusyId("");
+    }
+  }
 
   const nameChoices = useMemo(() => {
     if (group === "pharmacist") return pharmacistNames;
@@ -150,6 +255,88 @@ export function SchedulePortalView({
           </button>
         </div>
       </header>
+
+      <section className="panel portal-auth-bar">
+        {!firebaseReady ? (
+          <div className="portal-auth-info">
+            <UserCheck size={18} />
+            <div>
+              <strong>Google 로그인 연동 대기 중</strong>
+              <p>
+                관리자가 Firebase 프로젝트 설정을 연결하면 각자 개인 Google 아이디로 로그인해 아래
+                근무 결과표에서 본인 확인을 남길 수 있습니다.
+              </p>
+            </div>
+          </div>
+        ) : !authUser ? (
+          <div className="portal-auth-row">
+            <div className="portal-auth-info">
+              <UserCheck size={18} />
+              <div>
+                <strong>개인 Google 계정으로 로그인해 본인 근무 결과표를 확인하세요</strong>
+                <p>
+                  최초 1회 본인 이름과 연결하면 본인 행의 &lsquo;본인 확인&rsquo; 버튼만 활성화됩니다.
+                </p>
+              </div>
+            </div>
+            <button type="button" className="wr-primary-btn" onClick={handleGoogleLogin}>
+              <LogIn size={15} /> Google로 로그인
+            </button>
+          </div>
+        ) : (
+          <div className="portal-auth-logged-in">
+            <div className="portal-auth-row">
+              <div className="portal-auth-info">
+                <UserCheck size={18} />
+                <div>
+                  <strong>
+                    {myMapping
+                      ? `${myMapping.memberName} (${ROLE_LABELS[myMapping.role]})님으로 본인 확인 연결됨`
+                      : `${authUser.displayName} (${authUser.email}) 로그인됨`}
+                  </strong>
+                  <p>
+                    {myMapping
+                      ? `연결 계정: ${authUser.email} · 하단 직원 근무 결과표에서 본인 행의 '본인 확인' 버튼을 눌러주세요.`
+                      : "최초 1회 본인 이름을 선택해 Google 계정과 연결해 주세요."}
+                  </p>
+                </div>
+              </div>
+              <button type="button" className="quiet" onClick={() => void onSignOutGoogle()}>
+                <LogOut size={14} /> 로그아웃
+              </button>
+            </div>
+
+            {!myMapping && (
+              <div className="portal-bind-row">
+                <select
+                  value={selectedBindMemberId}
+                  onChange={(e) => setSelectedBindMemberId(e.currentTarget.value)}
+                >
+                  <option value="">본인 이름을 선택하세요</option>
+                  {workResultSheet.rows.map((row) => (
+                    <option key={row.member.id} value={row.member.id}>
+                      {row.member.name} ({ROLE_LABELS[row.member.role]})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="wr-approve-btn"
+                  disabled={!selectedBindMemberId}
+                  onClick={() => void handleBindSelf()}
+                >
+                  <CheckCircle2 size={14} /> 내 Google 계정과 연결
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {authError && (
+          <p className="portal-auth-error" role="alert">
+            {authError}
+          </p>
+        )}
+      </section>
 
       <div className="portal-layout">
         <section className="panel portal-form-panel">
@@ -381,6 +568,143 @@ export function SchedulePortalView({
           </div>
         </section>
       </div>
+
+      {/* 하단: 직원 근무 결과표 (본인 확인란 포함) */}
+      <section className="panel portal-work-result-panel">
+        <div className="section-title">
+          <h2>
+            {workResultSheet.year}년 ({workResultSheet.month})월 직원 근무 결과표 · 본인 확인
+          </h2>
+          <p>
+            본인 근태 내역을 확인한 뒤 우측 <strong>직원 확인</strong> 칸에서{" "}
+            <strong>본인 확인</strong>을 눌러주세요. 확인 후 근무 내용이 수정되면 자동으로{" "}
+            <strong>재확인 필요</strong>로 표시됩니다.
+          </p>
+        </div>
+
+        <div className="wr-table-scroll">
+          <table className="wr-excel-table portal-result-table">
+            <thead>
+              <tr>
+                <th rowSpan={2} className="col-no">NO</th>
+                <th rowSpan={2} className="col-role">구분</th>
+                <th rowSpan={2} className="col-name">이 름</th>
+                {schedule.days.map((day) => {
+                  const isRed = day.weekday === 0 || day.holiday;
+                  const isBlue = day.weekday === 6 && !day.holiday;
+                  return (
+                    <th
+                      key={`pr-${day.dateKey}`}
+                      className={`col-day ${isRed ? "wr-holiday" : isBlue ? "wr-sat" : ""}`}
+                    >
+                      {day.day}
+                    </th>
+                  );
+                })}
+                <th rowSpan={2} className="col-sum">근</th>
+                <th rowSpan={2} className="col-sum">off</th>
+                <th rowSpan={2} className="col-sum">연</th>
+                <th rowSpan={2} className="col-sum">반</th>
+                <th rowSpan={2} className="col-sum">HD</th>
+                <th rowSpan={2} className="col-sum">N</th>
+                <th rowSpan={2} className="col-night">산정일수</th>
+                <th rowSpan={2} className="col-confirm">직원 확인</th>
+              </tr>
+              <tr>
+                {schedule.days.map((day) => {
+                  const isRed = day.weekday === 0 || day.holiday;
+                  const isBlue = day.weekday === 6 && !day.holiday;
+                  return (
+                    <th
+                      key={`prw-${day.dateKey}`}
+                      className={`col-day-sub ${isRed ? "wr-holiday" : isBlue ? "wr-sat" : ""}`}
+                    >
+                      {WEEKDAY_KO[day.weekday]}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {workResultSheet.rows.map((row) => {
+                const isNight = row.member.role === "N";
+                const conf = confirmations[confirmationDocId(monthKey, row.member.id)];
+                const status = resolveRowConfirmationStatus(row, conf);
+                const isMyRow = Boolean(myMapping && myMapping.memberId === row.member.id);
+
+                return (
+                  <tr
+                    key={`pr-row-${row.member.id}`}
+                    className={isMyRow ? "wr-my-row" : ""}
+                  >
+                    <td className="col-no">{row.no}</td>
+                    <td className="col-role">{row.member.role}</td>
+                    <td className="col-name">{row.member.name}</td>
+                    {schedule.days.map((day, dayIdx) => {
+                      const code = row.days[dayIdx] ?? "";
+                      const isRed = day.weekday === 0 || day.holiday;
+                      const isBlue = day.weekday === 6 && !day.holiday;
+                      const cls = [
+                        isRed ? "wr-holiday" : isBlue ? "wr-sat" : "",
+                        code === "N" ? "code-n" : "",
+                        code === "HD" ? "code-hd" : "",
+                        code === "연" || code === "반" ? "code-leave" : "",
+                        code === "off" ? "code-off" : ""
+                      ]
+                        .filter(Boolean)
+                        .join(" ");
+                      return (
+                        <td key={`pr-c-${row.member.id}-${day.day}`} className={cls}>
+                          {code}
+                        </td>
+                      );
+                    })}
+                    <td className="col-sum">{isNight ? "" : row.summary.work || "·"}</td>
+                    <td className="col-sum">{isNight ? "" : row.summary.off || "·"}</td>
+                    <td className="col-sum">{isNight ? "" : row.summary.annual || "·"}</td>
+                    <td className="col-sum">{isNight ? "" : row.summary.half || "·"}</td>
+                    <td className="col-sum">{isNight ? "" : row.summary.hd || "·"}</td>
+                    <td className="col-sum bold">{row.summary.night || (isNight ? "" : "·")}</td>
+                    <td className="col-night col-night-days">
+                      {row.nightSettlement ? row.nightSettlement.calculatedWorkDays : ""}
+                    </td>
+                    <td className="col-confirm">
+                      {isMyRow && status.state !== "confirmed" ? (
+                        <button
+                          type="button"
+                          className={
+                            status.state === "needs_reconfirm"
+                              ? "wr-reconfirm-btn"
+                              : "wr-confirm-btn"
+                          }
+                          disabled={confirmBusyId === row.member.id}
+                          onClick={() => void handleConfirmMyRow(row)}
+                        >
+                          <CheckCircle2 size={13} />{" "}
+                          {confirmBusyId === row.member.id
+                            ? "저장 중"
+                            : status.state === "needs_reconfirm"
+                              ? "재확인"
+                              : "본인 확인"}
+                        </button>
+                      ) : status.state === "confirmed" ? (
+                        <span className="wr-confirm-badge confirmed">
+                          확인 완료
+                          {status.confirmedAtLabel ? ` (${status.confirmedAtLabel})` : ""}
+                        </span>
+                      ) : status.state === "needs_reconfirm" ? (
+                        <span className="wr-confirm-badge reconfirm">재확인 필요</span>
+                      ) : (
+                        <span className="wr-confirm-badge pending">미확인</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

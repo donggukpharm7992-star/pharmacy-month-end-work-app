@@ -87,6 +87,27 @@ import {
   ScheduleChangeRequest
 } from "./domain/schedulePortal";
 import {
+  normalizeEmail,
+  StaffEmailMapping,
+  StaffWorkConfirmation
+} from "./domain/workConfirmation";
+import {
+  AuthUserSummary,
+  deleteEmailMappingFromCloud,
+  isFirebaseConfigured,
+  publishWorkResultMonthToCloud,
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeAuthUser,
+  subscribeConfirmations,
+  subscribeEmailMappings,
+  subscribePortalRequests,
+  subscribePublishedWorkResultMonth,
+  writeConfirmationToCloud,
+  writeEmailMappingToCloud,
+  writePortalRequestToCloud
+} from "./firebaseSync";
+import {
   buildAnnualLeaveRows,
   buildStaffWorkResultSheet,
   mergeWithDefaultLeaveProfiles,
@@ -445,9 +466,20 @@ export default function App() {
     "pharmacy-app-portal-requests",
     []
   );
+  const [workConfirmations, setWorkConfirmations] = useLocalStorageState<
+    Record<string, StaffWorkConfirmation>
+  >("pharmacy-app-work-confirmations", {});
+  const [staffEmailMappings, setStaffEmailMappings] = useLocalStorageState<
+    Record<string, StaffEmailMapping>
+  >("pharmacy-app-staff-email-mappings", {});
   const [pharmacistFinalizedByMonth, setPharmacistFinalizedByMonth] = useLocalStorageState<
     Record<string, boolean>
   >("pharmacy-app-pharmacist-result-finalized", {});
+  const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
+  const [publishedPortalSheet, setPublishedPortalSheet] = useState<ReturnType<
+    typeof buildStaffWorkResultSheet
+  > | null>(null);
+  const firebaseReady = isFirebaseConfigured();
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
@@ -458,10 +490,59 @@ export default function App() {
           // ignore malformed storage
         }
       }
+      if (event.key === "pharmacy-app-work-confirmations" && event.newValue) {
+        try {
+          setWorkConfirmations(
+            JSON.parse(event.newValue) as Record<string, StaffWorkConfirmation>
+          );
+        } catch {
+          // ignore malformed storage
+        }
+      }
+      if (event.key === "pharmacy-app-staff-email-mappings" && event.newValue) {
+        try {
+          setStaffEmailMappings(
+            JSON.parse(event.newValue) as Record<string, StaffEmailMapping>
+          );
+        } catch {
+          // ignore malformed storage
+        }
+      }
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
-  }, [setPortalRequests]);
+  }, [setPortalRequests, setStaffEmailMappings, setWorkConfirmations]);
+
+  useEffect(() => {
+    if (!firebaseReady) return;
+    const unsubAuth = subscribeAuthUser(setAuthUser);
+    return () => unsubAuth();
+  }, [firebaseReady]);
+
+  useEffect(() => {
+    if (!firebaseReady || !authUser) return;
+    const unsubConf = subscribeConfirmations((cloudConfirmations) => {
+      setWorkConfirmations((current) => ({ ...current, ...cloudConfirmations }));
+    });
+    const unsubMappings = subscribeEmailMappings((cloudMappings) => {
+      setStaffEmailMappings((current) => ({ ...current, ...cloudMappings }));
+    });
+    const unsubReqs = subscribePortalRequests((cloudReqs) => {
+      setPortalRequests((current) => {
+        const byId = new Map<string, ScheduleChangeRequest>();
+        for (const item of current) byId.set(item.id, item);
+        for (const item of cloudReqs) byId.set(item.id, item);
+        return Array.from(byId.values()).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt)
+        );
+      });
+    });
+    return () => {
+      unsubConf();
+      unsubMappings();
+      unsubReqs();
+    };
+  }, [authUser, firebaseReady, setPortalRequests, setStaffEmailMappings, setWorkConfirmations]);
 
   useEffect(() => {
     if (appStorage.getItem(nightPharmacistAugustRuleMigrationKey) === "applied") return;
@@ -957,8 +1038,103 @@ export default function App() {
     window.setTimeout(() => window.print(), 50);
   }
 
+  useEffect(() => {
+    if (!firebaseReady || !authUser || !isPortalMode) {
+      setPublishedPortalSheet(null);
+      return;
+    }
+    return subscribePublishedWorkResultMonth(
+      currentWorkResultMonthKey,
+      setPublishedPortalSheet
+    );
+  }, [authUser, currentWorkResultMonthKey, firebaseReady, isPortalMode]);
+
   function handleSubmitPortalRequest(request: ScheduleChangeRequest) {
     setPortalRequests((current) => [request, ...current]);
+    if (firebaseReady && authUser) {
+      void writePortalRequestToCloud({
+        ...request,
+        createdByEmail: authUser.email,
+        createdByUid: authUser.uid
+      });
+    }
+  }
+
+  async function handleSignInGoogle() {
+    await signInWithGoogle();
+  }
+
+  async function handleSignOutGoogle() {
+    await signOutGoogle();
+  }
+
+  async function handleBindEmailMapping(mapping: StaffEmailMapping) {
+    const emailKey = normalizeEmail(mapping.email);
+    const normalized: StaffEmailMapping = { ...mapping, email: emailKey };
+    setStaffEmailMappings((current) => ({ ...current, [emailKey]: normalized }));
+    if (firebaseReady && authUser) {
+      await writeEmailMappingToCloud(normalized);
+    }
+  }
+
+  async function handleAdminUpdateEmailMapping(
+    memberId: string,
+    memberName: string,
+    role: "N" | "D",
+    nextEmailRaw: string
+  ) {
+    const nextEmail = normalizeEmail(nextEmailRaw);
+    const prevEmails = Object.values(staffEmailMappings)
+      .filter((m) => m.memberId === memberId && m.email !== nextEmail)
+      .map((m) => m.email);
+
+    setStaffEmailMappings((current) => {
+      const next = { ...current };
+      for (const oldEmail of prevEmails) delete next[oldEmail];
+      if (nextEmail) {
+        next[nextEmail] = {
+          email: nextEmail,
+          memberId,
+          memberName,
+          role,
+          linkedAt: new Date().toISOString(),
+          linkedByUid: authUser?.uid
+        };
+      }
+      return next;
+    });
+
+    if (firebaseReady && authUser) {
+      for (const oldEmail of prevEmails) {
+        await deleteEmailMappingFromCloud(oldEmail);
+      }
+      if (nextEmail) {
+        await writeEmailMappingToCloud({
+          email: nextEmail,
+          memberId,
+          memberName,
+          role,
+          linkedAt: new Date().toISOString(),
+          linkedByUid: authUser.uid
+        });
+      }
+    }
+  }
+
+  async function handleConfirmWorkRow(confirmation: StaffWorkConfirmation) {
+    setWorkConfirmations((current) => ({ ...current, [confirmation.id]: confirmation }));
+    if (firebaseReady && authUser) {
+      await writeConfirmationToCloud(confirmation);
+    }
+  }
+
+  async function handlePublishMonthToCloud() {
+    if (!firebaseReady || !authUser) return;
+    await publishWorkResultMonthToCloud(
+      currentWorkResultMonthKey,
+      staffWorkResultSheet,
+      authUser.email
+    );
   }
 
   function handleImportPortalRequest(request: ScheduleChangeRequest) {
@@ -970,11 +1146,17 @@ export default function App() {
 
   function handleApprovePortalRequest(request: ScheduleChangeRequest) {
     const decidedAt = new Date().toISOString();
+    const updatedReq: ScheduleChangeRequest = {
+      ...request,
+      status: "approved",
+      decidedAt
+    };
     setPortalRequests((current) =>
-      current.map((item) =>
-        item.id === request.id ? { ...item, status: "approved", decidedAt } : item
-      )
+      current.map((item) => (item.id === request.id ? updatedReq : item))
     );
+    if (firebaseReady && authUser) {
+      void writePortalRequestToCloud(updatedReq);
+    }
 
     if (request.group === "staff") {
       setWorkResultByMonth((current) => {
@@ -994,11 +1176,15 @@ export default function App() {
 
   function handleRejectPortalRequest(requestId: string) {
     const decidedAt = new Date().toISOString();
+    const target = portalRequests.find((item) => item.id === requestId);
     setPortalRequests((current) =>
       current.map((item) =>
         item.id === requestId ? { ...item, status: "rejected", decidedAt } : item
       )
     );
+    if (firebaseReady && authUser && target) {
+      void writePortalRequestToCloud({ ...target, status: "rejected", decidedAt });
+    }
   }
 
   function moveMonth(direction: -1 | 1) {
@@ -1050,6 +1236,7 @@ export default function App() {
         schedule={schedule}
         scheduleSubtitle={scheduleSubtitle}
         scheduleCellEdits={scheduleCellEdits}
+        workResultSheet={publishedPortalSheet ?? staffWorkResultSheet}
         nightStaffNames={nightStaffNames}
         dayStaffNames={lists.weekendStaff}
         pharmacistNames={allPharmacistNames}
@@ -1064,6 +1251,14 @@ export default function App() {
           setIsPortalMode(false);
           setActiveTab("workResult");
         }}
+        firebaseReady={firebaseReady}
+        authUser={authUser}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOutGoogle={handleSignOutGoogle}
+        emailMappings={staffEmailMappings}
+        onBindEmailMapping={handleBindEmailMapping}
+        confirmations={workConfirmations}
+        onConfirmRow={handleConfirmWorkRow}
       />
     );
   }
@@ -1175,6 +1370,14 @@ export default function App() {
                 [currentWorkResultMonthKey]: next
               }))
             }
+            firebaseReady={firebaseReady}
+            authUser={authUser}
+            onSignInGoogle={handleSignInGoogle}
+            onSignOutGoogle={handleSignOutGoogle}
+            confirmations={workConfirmations}
+            emailMappings={staffEmailMappings}
+            onUpdateEmailMapping={handleAdminUpdateEmailMapping}
+            onPublishMonthToCloud={handlePublishMonthToCloud}
           />
         )}
 

@@ -3082,3 +3082,145 @@ button:disabled {
   color: var(--ink);
   font-weight: 700;
 }
+
+/* =========================================================
+   Google 로그인 · 직원 본인 확인란 스타일
+   ========================================================= */
+.portal-auth-bar {
+  display: grid;
+  gap: 10px;
+  background: #f5f9fc;
+  border-color: #b7cad8;
+}
+
+.portal-auth-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.portal-auth-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.portal-auth-info strong {
+  display: block;
+  font-size: 14px;
+  color: #173143;
+}
+
+.portal-auth-info p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.portal-bind-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px dashed #c4d3de;
+}
+
+.portal-bind-row select {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #c4d3de;
+  border-radius: 7px;
+  background: #ffffff;
+  font-size: 13px;
+}
+
+.portal-auth-error {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #ffe9e6;
+  color: #b42318;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.wr-confirm-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #e9f5ee;
+  border: 1px solid #b7dfc5;
+  color: #19643a;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.wr-excel-table .col-confirm {
+  width: 96px;
+  font-size: 10px;
+}
+
+.wr-confirm-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.wr-confirm-badge.confirmed {
+  background: #e3f6e8;
+  color: #176938;
+}
+
+.wr-confirm-badge.reconfirm {
+  background: #fff0e0;
+  color: #b44f00;
+}
+
+.wr-confirm-badge.pending {
+  background: #f1f3f5;
+  color: #7b8790;
+}
+
+.wr-confirm-btn,
+.wr-reconfirm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.wr-confirm-btn {
+  background: #248f52;
+  border: 1px solid #1c7342;
+}
+
+.wr-reconfirm-btn {
+  background: var(--orange-dark);
+  border: 1px solid #a84e00;
+}
+
+.wr-my-row {
+  outline: 2px solid var(--orange);
+  outline-offset: -2px;
+}
+
+.portal-result-table {
+  min-width: 1120px;
+}
+
+.wr-leave-table .col-email {
+  min-width: 170px;
+}
