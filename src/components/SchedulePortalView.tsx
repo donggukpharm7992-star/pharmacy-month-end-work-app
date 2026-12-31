@@ -7,10 +7,12 @@ import {
   Copy,
   LogIn,
   LogOut,
+  Plus,
   Send,
-  UserCheck
+  UserCheck,
+  X
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { buildScheduleWeeks, MonthSchedule } from "../domain/schedule";
 import {
   buildDailyPortalOverlay,
@@ -113,6 +115,8 @@ export function SchedulePortalView({
   const [confirmBusyId, setConfirmBusyId] = useState("");
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [activePortalTab, setActivePortalTab] = useState<PortalViewTab>("schedule");
+  const [selectedWeekFilter, setSelectedWeekFilter] = useState<"all" | number>("all");
+  const [mobileRequestSheetOpen, setMobileRequestSheetOpen] = useState(false);
 
   const isKakaoInApp =
     typeof navigator !== "undefined" && /KAKAOTALK/i.test(navigator.userAgent);
@@ -126,6 +130,37 @@ export function SchedulePortalView({
   const myMapping = useMemo(
     () => findMappingByEmail(emailMappings, authUser?.email),
     [authUser?.email, emailMappings]
+  );
+
+  // Google 로그인으로 본인 이름이 연결되면 신청자 이름·구분을 자동 기본값으로 채워줌
+  useEffect(() => {
+    if (myMapping && !requesterName) {
+      setGroup("staff");
+      setStaffRole(myMapping.role);
+      setRequesterName(myMapping.memberName);
+    }
+  }, [myMapping, requesterName]);
+
+  const myWorkResultRow = useMemo(
+    () =>
+      myMapping
+        ? workResultSheet.rows.find((r) => r.member.id === myMapping.memberId) ?? null
+        : null,
+    [myMapping, workResultSheet.rows]
+  );
+
+  const myLeaveRow = useMemo(
+    () =>
+      myMapping ? leaveRows.find((r) => r.member.id === myMapping.memberId) ?? null : null,
+    [leaveRows, myMapping]
+  );
+
+  const visibleWeeks = useMemo(
+    () =>
+      selectedWeekFilter === "all"
+        ? weeks
+        : weeks.filter((w) => w.index === selectedWeekFilter),
+    [selectedWeekFilter, weeks]
   );
 
   async function handleGoogleLogin() {
@@ -280,6 +315,7 @@ export function SchedulePortalView({
       await Promise.resolve(onSubmitRequest(req));
       setReason("");
       setSwapTargetName("");
+      setMobileRequestSheetOpen(false);
       setFeedback(
         isAutoApprove
           ? `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인되어 근무표 및 근무 결과표에 반영되었습니다.`
@@ -301,6 +337,221 @@ export function SchedulePortalView({
       window.prompt("아래 신청 코드를 복사하여 관리자에게 전달해 주세요.", code);
     }
   }
+
+  const requestFormContent = (
+    <>
+      <form className="portal-form" onSubmit={handleSubmit}>
+        <div className="portal-field-row">
+          <label>
+            <span>직군</span>
+            <select
+              value={group}
+              onChange={(e) => {
+                const next = e.currentTarget.value as PortalRequesterGroup;
+                setGroup(next);
+                setRequesterName("");
+              }}
+            >
+              <option value="staff">직원 (위탁)</option>
+              <option value="pharmacist">약사</option>
+            </select>
+          </label>
+
+          {group === "staff" && (
+            <label>
+              <span>근무 구분</span>
+              <select
+                value={staffRole}
+                onChange={(e) => {
+                  setStaffRole(e.currentTarget.value as StaffWorkRole);
+                  setRequesterName("");
+                }}
+              >
+                <option value="D">D (데이)</option>
+                <option value="N">N (나이트)</option>
+              </select>
+            </label>
+          )}
+        </div>
+
+        <div className="portal-field-row">
+          <label>
+            <span>신청자 이름</span>
+            <input
+              type="text"
+              list="portal-name-list"
+              value={requesterName}
+              placeholder="이름 선택 또는 입력"
+              onChange={(e) => setRequesterName(e.currentTarget.value)}
+              required
+            />
+            <datalist id="portal-name-list">
+              {nameChoices.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </label>
+
+          <label>
+            <span>적용 날짜</span>
+            <input
+              type="date"
+              value={effectiveDateKey}
+              min={`${monthKey}-01`}
+              max={`${monthKey}-${String(schedule.days.length).padStart(2, "0")}`}
+              onChange={(e) => setDateKey(e.currentTarget.value)}
+              required
+            />
+          </label>
+        </div>
+
+        <div className="portal-field-row">
+          <label>
+            <span>변경 / 신청 유형</span>
+            <select
+              value={requestType}
+              onChange={(e) => setRequestType(e.currentTarget.value as PortalRequestType)}
+            >
+              {Object.entries(PORTAL_REQUEST_TYPE_LABELS).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {needsSwapTarget && (
+            <label>
+              <span>교대 대상자 (선택)</span>
+              <input
+                type="text"
+                list="portal-name-list"
+                value={swapTargetName}
+                placeholder="교대할 직원/약사 이름"
+                onChange={(e) => setSwapTargetName(e.currentTarget.value)}
+              />
+            </label>
+          )}
+        </div>
+
+        <label>
+          <span>
+            사유 / 메모
+            {approvalEval.isLeaveType && approvalEval.isBlockedDay
+              ? " (휴가 금지일 예외 신청 시 필수)"
+              : ""}
+          </span>
+          <input
+            type="text"
+            value={reason}
+            placeholder={
+              approvalEval.isLeaveType && approvalEval.isBlockedDay
+                ? "휴가 금지일 예외 사유를 입력해 주세요"
+                : "예: 연차 사용, 예비군 공가, 신입 교육, 당직 교대 등"
+            }
+            onChange={(e) => setReason(e.currentTarget.value)}
+          />
+        </label>
+
+        {approvalEval.isLeaveType && approvalEval.isBlockedDay && (
+          <div className="portal-policy-notice blocked">{approvalEval.summary}</div>
+        )}
+
+        <button
+          type="submit"
+          className="wr-primary-btn portal-submit-btn"
+          disabled={
+            submittingRequest ||
+            (firebaseReady && !authUser) ||
+            isBlockedWithoutReason
+          }
+        >
+          <Send size={15} />{" "}
+          {submittingRequest
+            ? "처리 중..."
+            : firebaseReady && !authUser
+              ? "상단에서 Google 로그인 후 신청 가능"
+              : isBlockedWithoutReason
+                ? "휴가 금지일 — 사유 입력 후 신청 가능"
+                : "신청 등록"}
+        </button>
+      </form>
+
+      {feedback && (
+        <p className="wr-status-message" role="status">
+          {feedback}
+        </p>
+      )}
+    </>
+  );
+
+  const requestHistoryList = (
+    <div className="portal-request-list">
+      <h3>
+        {schedule.year}년 {schedule.month}월 신청 현황 ({monthRequests.length}건)
+      </h3>
+      {monthRequests.length === 0 ? (
+        <p className="portal-empty">등록된 신청 내역이 없습니다.</p>
+      ) : (
+        <ul>
+          {monthRequests.map((req) => (
+            <li key={req.id} className={`portal-req-item status-${req.status}`}>
+              <div className="portal-req-main">
+                <strong>
+                  [{req.group === "staff" ? `직원 ${req.staffRole ?? "D"}` : "약사"}]{" "}
+                  {req.requesterName}
+                </strong>
+                <span>
+                  {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
+                  {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
+                </span>
+                {req.reason && <small>{req.reason}</small>}
+              </div>
+              <div className="portal-req-meta">
+                <span className={`portal-status-pill ${req.status}`}>
+                  {req.status === "pending"
+                    ? req.swapTargetName &&
+                      (req.requestType === "duty_swap" || req.requestType === "night_change")
+                      ? `${req.swapTargetName} 승인 대기`
+                      : "승인 대기"
+                    : req.status === "approved"
+                      ? "승인"
+                      : "반려"}
+                </span>
+                {req.status === "pending" &&
+                  myMapping &&
+                  req.swapTargetName?.trim() === myMapping.memberName.trim() &&
+                  (req.requestType === "duty_swap" || req.requestType === "night_change") &&
+                  isWithinAutoApproveHours() && (
+                    <button
+                      type="button"
+                      className="wr-approve-btn"
+                      onClick={() => {
+                        onApproveSwapRequest(req, myMapping.memberName);
+                        setFeedback(
+                          `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되었습니다.`
+                        );
+                      }}
+                    >
+                      <CheckCircle2 size={13} /> 당직 변경 승인
+                    </button>
+                  )}
+                {!firebaseReady && req.status === "pending" && (
+                  <button
+                    type="button"
+                    className="quiet portal-copy-btn"
+                    onClick={() => handleCopyCode(req)}
+                  >
+                    <Copy size={13} /> 코드 복사
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 
   return (
     <div className="portal-shell">
@@ -530,233 +781,60 @@ export function SchedulePortalView({
             연차 현황
           </button>
         </div>
+
+        <button
+          type="button"
+          className="wr-primary-btn portal-mobile-request-btn"
+          onClick={() => setMobileRequestSheetOpen(true)}
+        >
+          <Plus size={15} /> 신청
+        </button>
       </div>
+
+      {feedback && (
+        <p className="wr-status-message portal-mobile-feedback" role="status">
+          {feedback}
+        </p>
+      )}
 
       {activePortalTab === "schedule" && (
       <div className="portal-layout">
-        <section className="panel portal-form-panel">
+        <section className="panel portal-form-panel portal-pc-only">
           <h2>휴가 · 당직 · 근무 변경 신청</h2>
-          <form className="portal-form" onSubmit={handleSubmit}>
-            <div className="portal-field-row">
-              <label>
-                <span>직군</span>
-                <select
-                  value={group}
-                  onChange={(e) => {
-                    const next = e.currentTarget.value as PortalRequesterGroup;
-                    setGroup(next);
-                    setRequesterName("");
-                  }}
-                >
-                  <option value="staff">직원 (위탁)</option>
-                  <option value="pharmacist">약사</option>
-                </select>
-              </label>
-
-              {group === "staff" && (
-                <label>
-                  <span>근무 구분</span>
-                  <select
-                    value={staffRole}
-                    onChange={(e) => {
-                      setStaffRole(e.currentTarget.value as StaffWorkRole);
-                      setRequesterName("");
-                    }}
-                  >
-                    <option value="D">D (데이)</option>
-                    <option value="N">N (나이트)</option>
-                  </select>
-                </label>
-              )}
-            </div>
-
-            <div className="portal-field-row">
-              <label>
-                <span>신청자 이름</span>
-                <input
-                  type="text"
-                  list="portal-name-list"
-                  value={requesterName}
-                  placeholder="이름 선택 또는 입력"
-                  onChange={(e) => setRequesterName(e.currentTarget.value)}
-                  required
-                />
-                <datalist id="portal-name-list">
-                  {nameChoices.map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-              </label>
-
-              <label>
-                <span>적용 날짜</span>
-                <input
-                  type="date"
-                  value={effectiveDateKey}
-                  min={`${monthKey}-01`}
-                  max={`${monthKey}-${String(schedule.days.length).padStart(2, "0")}`}
-                  onChange={(e) => setDateKey(e.currentTarget.value)}
-                  required
-                />
-              </label>
-            </div>
-
-            <div className="portal-field-row">
-              <label>
-                <span>변경 / 신청 유형</span>
-                <select
-                  value={requestType}
-                  onChange={(e) => setRequestType(e.currentTarget.value as PortalRequestType)}
-                >
-                  {Object.entries(PORTAL_REQUEST_TYPE_LABELS).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {needsSwapTarget && (
-                <label>
-                  <span>교대 대상자 (선택)</span>
-                  <input
-                    type="text"
-                    list="portal-name-list"
-                    value={swapTargetName}
-                    placeholder="교대할 직원/약사 이름"
-                    onChange={(e) => setSwapTargetName(e.currentTarget.value)}
-                  />
-                </label>
-              )}
-            </div>
-
-            <label>
-              <span>
-                사유 / 메모
-                {approvalEval.isLeaveType && approvalEval.isBlockedDay
-                  ? " (휴가 금지일 예외 신청 시 필수)"
-                  : ""}
-              </span>
-              <input
-                type="text"
-                value={reason}
-                placeholder={
-                  approvalEval.isLeaveType && approvalEval.isBlockedDay
-                    ? "휴가 금지일 예외 사유를 입력해야 관리자 승인 요청이 가능합니다"
-                    : "예: 연차 사용, 예비군 공가, 신입 교육, 당직 교대 등"
-                }
-                onChange={(e) => setReason(e.currentTarget.value)}
-              />
-            </label>
-
-            {approvalEval.isLeaveType && approvalEval.isBlockedDay && (
-              <div className="portal-policy-notice blocked">
-                {approvalEval.summary}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              className="wr-primary-btn portal-submit-btn"
-              disabled={
-                submittingRequest ||
-                (firebaseReady && !authUser) ||
-                isBlockedWithoutReason
-              }
-            >
-              <Send size={15} />{" "}
-              {submittingRequest
-                ? "처리 중..."
-                : firebaseReady && !authUser
-                  ? "상단에서 Google 로그인 후 신청 가능"
-                  : isBlockedWithoutReason
-                    ? "휴가 금지일 — 사유 입력 후 신청 가능"
-                    : "신청 등록"}
-            </button>
-          </form>
-
-          {feedback && (
-            <p className="wr-status-message" role="status">
-              {feedback}
-            </p>
-          )}
-
-          <div className="portal-request-list">
-            <h3>
-              {schedule.year}년 {schedule.month}월 신청 현황 ({monthRequests.length}건)
-            </h3>
-            {monthRequests.length === 0 ? (
-              <p className="portal-empty">등록된 신청 내역이 없습니다.</p>
-            ) : (
-              <ul>
-                {monthRequests.map((req) => (
-                  <li key={req.id} className={`portal-req-item status-${req.status}`}>
-                    <div className="portal-req-main">
-                      <strong>
-                        [{req.group === "staff" ? `직원 ${req.staffRole ?? "D"}` : "약사"}]{" "}
-                        {req.requesterName}
-                      </strong>
-                      <span>
-                        {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
-                        {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
-                      </span>
-                      {req.reason && <small>{req.reason}</small>}
-                    </div>
-                    <div className="portal-req-meta">
-                      <span className={`portal-status-pill ${req.status}`}>
-                        {req.status === "pending"
-                          ? req.swapTargetName &&
-                            (req.requestType === "duty_swap" || req.requestType === "night_change")
-                            ? `${req.swapTargetName} 승인 대기`
-                            : "승인 대기"
-                          : req.status === "approved"
-                            ? "승인"
-                            : "반려"}
-                      </span>
-                      {req.status === "pending" &&
-                        myMapping &&
-                        req.swapTargetName?.trim() === myMapping.memberName.trim() &&
-                        (req.requestType === "duty_swap" || req.requestType === "night_change") &&
-                        isWithinAutoApproveHours() && (
-                          <button
-                            type="button"
-                            className="wr-approve-btn"
-                            onClick={() => {
-                              onApproveSwapRequest(req, myMapping.memberName);
-                              setFeedback(
-                                `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되었습니다.`
-                              );
-                            }}
-                          >
-                            <CheckCircle2 size={13} /> 당직 변경 승인
-                          </button>
-                        )}
-                      {!firebaseReady && req.status === "pending" && (
-                        <button
-                          type="button"
-                          className="quiet portal-copy-btn"
-                          onClick={() => handleCopyCode(req)}
-                        >
-                          <Copy size={13} /> 코드 복사
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          {requestFormContent}
+          {requestHistoryList}
         </section>
 
         <section className="panel portal-schedule-panel">
-          <div className="section-title">
-            <h2>
-              {schedule.year}년 {String(schedule.month).padStart(2, "0")}월 약제팀 근무표
-            </h2>
-            <p>({scheduleSubtitle})</p>
+          <div className="section-title portal-schedule-head">
+            <div>
+              <h2>
+                {schedule.year}년 {String(schedule.month).padStart(2, "0")}월 약제팀 근무표
+              </h2>
+              <p>({scheduleSubtitle})</p>
+            </div>
+            <div className="portal-week-chips" role="group" aria-label="주차 선택">
+              <button
+                type="button"
+                className={`portal-week-chip ${selectedWeekFilter === "all" ? "active" : ""}`}
+                onClick={() => setSelectedWeekFilter("all")}
+              >
+                전체 월
+              </button>
+              {weeks.map((week) => (
+                <button
+                  key={`wk-chip-${week.index}`}
+                  type="button"
+                  className={`portal-week-chip ${selectedWeekFilter === week.index ? "active" : ""}`}
+                  onClick={() => setSelectedWeekFilter(week.index)}
+                >
+                  {week.index + 1}주
+                </button>
+              ))}
+            </div>
           </div>
           <div className="schedule-weeks">
-            {weeks.map((week) => (
+            {visibleWeeks.map((week) => (
               <div className="wide-table schedule-week" key={week.index}>
                 <table className="schedule-week-table">
                   <thead>
@@ -896,12 +974,76 @@ export function SchedulePortalView({
             ))}
           </div>
         </section>
+
+        <section className="panel portal-mobile-history-panel">
+          {requestHistoryList}
+        </section>
       </div>
       )}
 
-      {/* 근무결과표 탭: 직원 근무 결과표 (나이트 정산 시간 + 본인 확인란 포함) */}
+      {/* 근무결과표 탭: 본인 요약 카드 + 직원 근무 결과표 (나이트 정산 시간 + 본인 확인란 포함) */}
       {activePortalTab === "workResult" && (
       <section className="panel portal-work-result-panel">
+        {myWorkResultRow && (() => {
+          const myConf = confirmations[confirmationDocId(monthKey, myWorkResultRow.member.id)];
+          const myStatus = resolveRowConfirmationStatus(myWorkResultRow, myConf);
+          const isNight = myWorkResultRow.member.role === "N";
+          return (
+            <div className="portal-self-summary-card">
+              <div className="portal-self-summary-head">
+                <div>
+                  <span className="portal-self-summary-sub">
+                    내 {workResultSheet.month}월 근태 요약
+                  </span>
+                  <strong>
+                    {myWorkResultRow.member.name} ({ROLE_LABELS[myWorkResultRow.member.role]})
+                  </strong>
+                </div>
+                {myStatus.state !== "confirmed" ? (
+                  <button
+                    type="button"
+                    className={
+                      myStatus.state === "needs_reconfirm"
+                        ? "wr-reconfirm-btn"
+                        : "wr-confirm-btn"
+                    }
+                    disabled={confirmBusyId === myWorkResultRow.member.id}
+                    onClick={() => void handleConfirmMyRow(myWorkResultRow)}
+                  >
+                    <CheckCircle2 size={14} />{" "}
+                    {confirmBusyId === myWorkResultRow.member.id
+                      ? "저장 중"
+                      : myStatus.state === "needs_reconfirm"
+                        ? "재확인"
+                        : "본인 확인"}
+                  </button>
+                ) : (
+                  <span className="wr-confirm-badge confirmed">
+                    확인 완료{myStatus.confirmedAtLabel ? ` (${myStatus.confirmedAtLabel})` : ""}
+                  </span>
+                )}
+              </div>
+              {isNight && myWorkResultRow.nightSettlement ? (
+                <div className="portal-self-stat-grid night">
+                  <div><span>N 횟수</span><strong>{myWorkResultRow.summary.night}</strong></div>
+                  <div><span>근무시간</span><strong>{myWorkResultRow.nightSettlement.workHours}</strong></div>
+                  <div><span>전월이월</span><strong>{myWorkResultRow.nightSettlement.prevCarryover}</strong></div>
+                  <div><span>합계</span><strong>{myWorkResultRow.nightSettlement.totalHours}</strong></div>
+                  <div><span>산정일수</span><strong>{myWorkResultRow.nightSettlement.calculatedWorkDays}</strong></div>
+                  <div><span>부족시간</span><strong>{myWorkResultRow.nightSettlement.shortageHours}</strong></div>
+                </div>
+              ) : (
+                <div className="portal-self-stat-grid">
+                  <div><span>근무</span><strong>{myWorkResultRow.summary.work}</strong></div>
+                  <div><span>off</span><strong>{myWorkResultRow.summary.off}</strong></div>
+                  <div><span>연차</span><strong>{myWorkResultRow.summary.annual}</strong></div>
+                  <div><span>반차</span><strong>{myWorkResultRow.summary.half}</strong></div>
+                  <div><span>HD</span><strong>{myWorkResultRow.summary.hd}</strong></div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
         <div className="section-title">
           <h2>
             {workResultSheet.year}년 ({workResultSheet.month})월 직원 근무 결과표 · 본인 확인
@@ -1062,6 +1204,28 @@ export function SchedulePortalView({
       {/* 연차 현황 탭 */}
       {activePortalTab === "annualLeave" && (
       <section className="panel portal-work-result-panel">
+        {myLeaveRow && !myLeaveRow.isNight && (
+          <div className="portal-self-summary-card leave">
+            <div className="portal-self-summary-head">
+              <div>
+                <span className="portal-self-summary-sub">
+                  내 연차 현황 (입사 {myLeaveRow.hireDate || "-"})
+                </span>
+                <strong>
+                  {myLeaveRow.member.name} · {myLeaveRow.tenureLabel || "-"}
+                </strong>
+              </div>
+              <span className="wr-badge finalized">
+                잔여 {myLeaveRow.remainingDays ?? 0}일
+              </span>
+            </div>
+            <div className="portal-self-stat-grid three">
+              <div><span>발생 연차</span><strong>{myLeaveRow.accruedDays ?? 0}</strong></div>
+              <div><span>당월 사용</span><strong>{myLeaveRow.currentMonthUsedDays ?? 0}</strong></div>
+              <div><span>잔여 연차</span><strong>{myLeaveRow.remainingDays ?? 0}</strong></div>
+            </div>
+          </div>
+        )}
         <div className="section-title">
           <h2>
             {workResultSheet.year}년 {workResultSheet.month}월 직원 연차 현황
@@ -1124,6 +1288,43 @@ export function SchedulePortalView({
           </table>
         </div>
       </section>
+      )}
+
+      {/* 모바일 전용 하단 플로팅 신청 버튼 */}
+      <button
+        type="button"
+        className="portal-mobile-fab"
+        onClick={() => setMobileRequestSheetOpen(true)}
+      >
+        <Plus size={16} /> 휴가 · 당직 신청
+      </button>
+
+      {/* 모바일 전용 신청 바텀시트 */}
+      {mobileRequestSheetOpen && (
+        <div
+          className="portal-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="휴가 · 당직 · 근무 변경 신청"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileRequestSheetOpen(false);
+          }}
+        >
+          <div className="portal-sheet-card">
+            <div className="portal-sheet-head">
+              <strong>휴가 · 당직 · 근무 변경 신청</strong>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => setMobileRequestSheetOpen(false)}
+                aria-label="닫기"
+              >
+                <X size={16} /> 닫기
+              </button>
+            </div>
+            {requestFormContent}
+          </div>
+        </div>
       )}
     </div>
   );

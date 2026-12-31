@@ -3649,3 +3649,243 @@ button:disabled {
   align-items: center;
   gap: 6px;
 }
+
+/* =========================================================
+   포털 PC 유지 + 모바일 최적화 (전체 월/주차 칩, 본인 요약 카드, 바텀시트)
+   ========================================================= */
+.portal-view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.portal-mobile-request-btn,
+.portal-mobile-history-panel,
+.portal-mobile-feedback,
+.portal-mobile-fab {
+  display: none;
+}
+
+.portal-schedule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.portal-week-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.portal-week-chip {
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 11px;
+  min-height: 30px;
+  cursor: pointer;
+}
+
+.portal-week-chip.active {
+  background: #173143;
+  border-color: #173143;
+  color: #ffffff;
+}
+
+.portal-self-summary-card {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 2px solid #1e7d53;
+  background: #f4fbf7;
+  display: grid;
+  gap: 10px;
+}
+
+.portal-self-summary-card.leave {
+  border-color: #d96b1f;
+  background: #fff8f2;
+}
+
+.portal-self-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.portal-self-summary-head > div {
+  display: grid;
+  gap: 2px;
+}
+
+.portal-self-summary-sub {
+  font-size: 12px;
+  color: #5b6b78;
+  font-weight: 600;
+}
+
+.portal-self-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.portal-self-stat-grid.night {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.portal-self-stat-grid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.portal-self-stat-grid > div {
+  background: #ffffff;
+  border: 1px solid #d5e2ea;
+  border-radius: 8px;
+  padding: 8px 6px;
+  text-align: center;
+  display: grid;
+  gap: 2px;
+}
+
+.portal-self-stat-grid span {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.portal-self-stat-grid strong {
+  font-size: 15px;
+  color: #0f172a;
+}
+
+.portal-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.5);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.portal-sheet-card {
+  width: min(520px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: 20px 20px 0 0;
+  padding: 16px 16px 28px;
+  box-shadow: 0 -12px 32px rgba(15, 23, 42, 0.25);
+  display: grid;
+  gap: 12px;
+}
+
+.portal-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.portal-sheet-head strong {
+  font-size: 15px;
+  color: #0f172a;
+}
+
+@media (max-width: 959px) {
+  .portal-shell {
+    padding: 10px 10px 84px;
+  }
+
+  .portal-header {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .portal-brand p {
+    display: none;
+  }
+
+  .portal-brand h1 {
+    font-size: 15px;
+  }
+
+  .portal-auth-bar {
+    padding: 10px 12px;
+  }
+
+  .portal-auth-info p {
+    display: none;
+  }
+
+  .portal-pc-only {
+    display: none !important;
+  }
+
+  .portal-mobile-request-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 12px;
+    min-height: 40px;
+    white-space: nowrap;
+  }
+
+  .portal-mobile-history-panel,
+  .portal-mobile-feedback {
+    display: block;
+  }
+
+  .portal-mobile-fab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    position: fixed;
+    right: 16px;
+    bottom: 18px;
+    z-index: 900;
+    padding: 11px 16px;
+    border-radius: 999px;
+    border: none;
+    background: var(--orange-dark);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 800;
+    box-shadow: 0 8px 24px rgba(180, 79, 0, 0.35);
+  }
+
+  .portal-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .portal-schedule-panel .schedule-week-table th.time-col,
+  .portal-schedule-panel .schedule-week-table td.time-col {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: #f8fafc;
+    box-shadow: 1px 0 0 #cbd5e1;
+  }
+
+  .portal-view-tab-btn {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
+  .portal-self-stat-grid.night {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
