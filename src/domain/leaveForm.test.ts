@@ -104,21 +104,24 @@ describe("leaveForm domain", () => {
     });
 
     expect(forms).toHaveLength(2);
-    // sorted by startDateKey desc
-    expect(forms[0].requesterName).toBe("김지현");
-    expect(forms[0].daysCount).toBe(0.5);
-    expect(forms[0].isApproved).toBe(false);
+    // sorted by requesterName (가나다순): 김서훈 -> 김지현
+    expect(forms[0].requesterName).toBe("김서훈");
+    expect(forms[0].daysCount).toBe(1);
+    expect(forms[0].isApproved).toBe(true);
+    expect(forms[0].hireDate).toBe("2025-04-01");
+    expect(forms[0].totalLeave).toBe(12);
+    expect(forms[0].usedLeave).toBe(1);
+    expect(forms[0].remainingLeave).toBe(11);
+    expect(forms[0].reason).toBe("개인 사정");
+    expect(forms[0].emergencyContact).toBe("010-1234-5678");
+    expect(forms[0].fileName).toBe("휴가원_2026-12-15_김서훈_연차.html");
 
-    expect(forms[1].requesterName).toBe("김서훈");
-    expect(forms[1].daysCount).toBe(1);
-    expect(forms[1].isApproved).toBe(true);
-    expect(forms[1].hireDate).toBe("2025-04-01");
-    expect(forms[1].totalLeave).toBe(26);
-    expect(forms[1].usedLeave).toBe(15);
-    expect(forms[1].remainingLeave).toBe(11);
-    expect(forms[1].reason).toBe("개인 사정");
-    expect(forms[1].emergencyContact).toBe("010-1234-5678");
-    expect(forms[1].fileName).toBe("휴가원_2026-12-15_김서훈_연차.html");
+    expect(forms[1].requesterName).toBe("김지현");
+    expect(forms[1].daysCount).toBe(0.5);
+    expect(forms[1].usedLeave).toBe(0.5);
+    expect(forms[1].totalLeave).toBe(12);
+    expect(forms[1].remainingLeave).toBe(11.5);
+    expect(forms[1].isApproved).toBe(false);
   });
 
   it("restricts employee visibility to their own leave forms while admin sees all", () => {
@@ -162,11 +165,11 @@ describe("leaveForm domain", () => {
       leaveRows: SAMPLE_LEAVE_ROWS,
       monthKey: "2026-12"
     });
-    const approvedHtml = buildStandaloneLeaveFormHtml(forms[1], "data:image/png;base64,AAA");
+    const approvedHtml = buildStandaloneLeaveFormHtml(forms[0], "data:image/png;base64,AAA");
     expect(approvedHtml).toContain("data:image/png;base64,AAA");
     expect(approvedHtml).toContain("(주) 유니에스 대표이사");
 
-    const pendingHtml = buildStandaloneLeaveFormHtml(forms[0], "data:image/png;base64,AAA");
+    const pendingHtml = buildStandaloneLeaveFormHtml(forms[1], "data:image/png;base64,AAA");
     expect(pendingHtml).not.toContain("data:image/png;base64,AAA");
   });
 });

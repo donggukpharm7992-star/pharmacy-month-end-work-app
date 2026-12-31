@@ -181,8 +181,24 @@ export function buildLeaveApplicationForms(options: {
     leaveRowByName.set(row.member.name.trim(), row);
   }
 
-  const forms: LeaveApplicationForm[] = [];
+  // 1차 수집: 해당 월 직원 휴가 요청 목록
+  type DraftItem = {
+    req: ScheduleChangeRequest;
+    requesterName: string;
+    staffRole: StaffWorkRole;
+    memberId: string;
+    leaveRow?: StaffAnnualLeaveRow;
+    meta: StaffLeaveFormMetadata;
+    defaultProfile?: (typeof DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES)[string];
+    isCancelled: boolean;
+    isApproved: boolean;
+    requestType: LeaveFormRequestType;
+    requestTypeLabel: string;
+    daysCount: number;
+    annualDeduction: number;
+  };
 
+  const drafts: DraftItem[] = [];
   for (const req of requests) {
     if (req.group !== "staff") continue;
     if (!isLeaveFormRequestType(req.requestType)) continue;
@@ -199,70 +215,159 @@ export function buildLeaveApplicationForms(options: {
     const isCancelled = Boolean(cancelTime && cancelTime >= req.createdAt);
     const isApproved = req.status === "approved" && !isCancelled;
 
-    const { reason: parsedReason, emergencyContact: parsedContact } =
-      parseLeaveReasonAndContact(req.reason);
     const requestTypeLabel = LEAVE_FORM_TYPE_SHORT_LABELS[req.requestType];
-    const displayReason = parsedReason
-      ? parsedReason
-      : `${requestTypeLabel} 사용`;
-
-    const totalLeave = leaveRow && !leaveRow.isNight ? leaveRow.accruedDays : null;
-    const usedLeave =
-      leaveRow && !leaveRow.isNight
-        ? Number(
-            (
-              (leaveRow.priorUsedDays ?? 0) +
-              (leaveRow.currentMonthUsedDays ?? 0)
-            ).toFixed(1)
-          )
-        : null;
-    const remainingLeave = leaveRow && !leaveRow.isNight ? leaveRow.remainingDays : null;
-
     const daysCount = req.requestType === "half" ? 0.5 : 1;
-    const submittedDateKey = isoToLocalDateKey(req.createdAt, req.dateKey);
+    const annualDeduction =
+      req.requestType === "annual" ? 1 : req.requestType === "half" ? 0.5 : 0;
 
-    forms.push({
-      id: `leave-form-${req.id}`,
-      requestId: req.id,
-      monthKey: req.monthKey,
+    drafts.push({
+      req,
       requesterName,
       staffRole,
       memberId,
-      department: meta.department?.trim() || "약제팀",
-      employeeNumber: meta.employeeNumber?.trim() || "",
-      hireDate: leaveRow?.hireDate || defaultProfile?.hireDate || "",
-      totalLeave,
-      usedLeave,
-      remainingLeave,
-      startDateKey: req.dateKey,
-      endDateKey: req.dateKey,
-      daysCount,
-      requestType: req.requestType,
-      requestTypeLabel,
-      reason: displayReason,
-      emergencyContact: parsedContact || meta.emergencyContact?.trim() || "",
-      submittedDateKey,
-      status: req.status,
+      leaveRow,
+      meta,
+      defaultProfile,
       isCancelled,
       isApproved,
+      requestType: req.requestType,
+      requestTypeLabel,
+      daysCount,
+      annualDeduction
+    });
+  }
+
+  // 직원별·날짜순으로 보유 휴가(총휴가) → 이번 신청 개수(사용휴가: 연차 1 / 반차 0.5) → 잔여휴가 계산
+  const roundHalf = (n: number) => Number(n.toFixed(1));
+  const balanceByReqId = new Map<
+    string,
+    { totalLeave: number | null; usedLeave: number | null; remainingLeave: number | null }
+  >();
+
+  const draftsByMember = new Map<string, DraftItem[]>();
+  for (const item of drafts) {
+    const bucket = draftsByMember.get(item.memberId) ?? [];
+    bucket.push(item);
+    draftsByMember.set(item.memberId, bucket);
+  }
+
+  for (const memberDrafts of draftsByMember.values()) {
+    const sampleLeaveRow = memberDrafts[0]?.leaveRow;
+    const isNight = !sampleLeaveRow || sampleLeaveRow.isNight;
+    const endOfMonthRemaining =
+      !isNight && sampleLeaveRow.remainingDays !== null
+        ? sampleLeaveRow.remainingDays
+        : null;
+
+    // 날짜 오름차순(동일 날짜면 작성 시각 오름차순)으로 순차 차감
+    const chrono = [...memberDrafts].sort((a, b) => {
+      const d = a.req.dateKey.localeCompare(b.req.dateKey);
+      if (d !== 0) return d;
+      return a.req.createdAt.localeCompare(b.req.createdAt);
+    });
+
+    const totalApprovedDeduction = chrono
+      .filter((item) => item.isApproved)
+      .reduce((sum, item) => sum + item.annualDeduction, 0);
+
+    let runningBalance =
+      endOfMonthRemaining !== null
+        ? roundHalf(endOfMonthRemaining + totalApprovedDeduction)
+        : null;
+
+    for (const item of chrono) {
+      if (isNight || runningBalance === null) {
+        balanceByReqId.set(item.req.id, {
+          totalLeave: null,
+          usedLeave: item.daysCount,
+          remainingLeave: null
+        });
+        continue;
+      }
+
+      if (item.isApproved) {
+        const before = runningBalance;
+        const after = roundHalf(Math.max(0, before - item.annualDeduction));
+        runningBalance = after;
+        balanceByReqId.set(item.req.id, {
+          totalLeave: before,
+          usedLeave: item.daysCount,
+          remainingLeave: after
+        });
+      } else {
+        // 승인 대기/취소/반려 건은 현재 월말 잔여 기준으로 이번 신청 개수만 미리 표시
+        const before = endOfMonthRemaining ?? runningBalance;
+        const after = item.isCancelled || item.req.status === "rejected"
+          ? before
+          : roundHalf(Math.max(0, before - item.annualDeduction));
+        balanceByReqId.set(item.req.id, {
+          totalLeave: before,
+          usedLeave: item.daysCount,
+          remainingLeave: after
+        });
+      }
+    }
+  }
+
+  const forms: LeaveApplicationForm[] = drafts.map((item) => {
+    const { req } = item;
+    const { reason: parsedReason, emergencyContact: parsedContact } =
+      parseLeaveReasonAndContact(req.reason);
+    const displayReason = parsedReason
+      ? parsedReason
+      : `${item.requestTypeLabel} 사용`;
+    const balances = balanceByReqId.get(req.id) ?? {
+      totalLeave: null,
+      usedLeave: item.daysCount,
+      remainingLeave: null
+    };
+    const submittedDateKey = isoToLocalDateKey(req.createdAt, req.dateKey);
+
+    return {
+      id: `leave-form-${req.id}`,
+      requestId: req.id,
+      monthKey: req.monthKey,
+      requesterName: item.requesterName,
+      staffRole: item.staffRole,
+      memberId: item.memberId,
+      department: item.meta.department?.trim() || "약제팀",
+      employeeNumber: item.meta.employeeNumber?.trim() || "",
+      hireDate: item.leaveRow?.hireDate || item.defaultProfile?.hireDate || "",
+      totalLeave: balances.totalLeave,
+      usedLeave: balances.usedLeave,
+      remainingLeave: balances.remainingLeave,
+      startDateKey: req.dateKey,
+      endDateKey: req.dateKey,
+      daysCount: item.daysCount,
+      requestType: item.requestType,
+      requestTypeLabel: item.requestTypeLabel,
+      reason: displayReason,
+      emergencyContact: parsedContact || item.meta.emergencyContact?.trim() || "",
+      submittedDateKey,
+      status: req.status,
+      isCancelled: item.isCancelled,
+      isApproved: item.isApproved,
       autoApproved: Boolean(req.autoApproved),
-      approvedByName: req.approvedByName?.trim() || (isApproved ? "부서장" : ""),
+      approvedByName: req.approvedByName?.trim() || (item.isApproved ? "부서장" : ""),
       decidedAt: req.decidedAt,
       createdAt: req.createdAt,
       createdByEmail: req.createdByEmail,
       createdByUid: req.createdByUid,
       fileName: buildLeaveFormFileName({
         startDateKey: req.dateKey,
-        requesterName,
-        requestTypeLabel
+        requesterName: item.requesterName,
+        requestTypeLabel: item.requestTypeLabel
       })
-    });
-  }
+    };
+  });
 
+  // 직원 이름 가나다순으로 모아서 보고, 같은 직원 내에서는 휴가 날짜순으로 정렬
   forms.sort((a, b) => {
-    const dateDiff = b.startDateKey.localeCompare(a.startDateKey);
+    const nameDiff = a.requesterName.localeCompare(b.requesterName, "ko");
+    if (nameDiff !== 0) return nameDiff;
+    const dateDiff = a.startDateKey.localeCompare(b.startDateKey);
     if (dateDiff !== 0) return dateDiff;
-    return b.createdAt.localeCompare(a.createdAt);
+    return a.createdAt.localeCompare(b.createdAt);
   });
 
   return forms;
