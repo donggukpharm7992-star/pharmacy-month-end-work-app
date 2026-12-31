@@ -2,6 +2,8 @@ import {
   BellRing,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardPaste,
   CloudUpload,
   Copy,
@@ -143,6 +145,8 @@ export function WorkResultTab({
   const [connectedFolderName, setConnectedFolderName] = useState("");
   const [milestoneModalOpen, setMilestoneModalOpen] = useState(false);
   const [dismissedMilestoneMonth, setDismissedMilestoneMonth] = useState("");
+  const [staffApprovalOpen, setStaffApprovalOpen] = useState(true);
+  const [pharmacistApprovalOpen, setPharmacistApprovalOpen] = useState(true);
 
   const currentMonthKey = `${sheet.year}-${String(sheet.month).padStart(2, "0")}`;
   const milestoneRows = leaveRows.filter((r) => Boolean(r.milestoneAlert));
@@ -529,67 +533,80 @@ export function WorkResultTab({
           </section>
 
           <section className="panel wr-approval-panel no-print">
-            <div className="wr-approval-head">
-              <h3>
-                약사 변경·당직·휴가 승인 관리 (대기 {pharmacistPendingCount}건 / 전체{" "}
-                {pharmacistMonthRequests.length}건)
-              </h3>
-            </div>
-            {pharmacistMonthRequests.length === 0 ? (
-              <p className="portal-empty">
-                이번 달 약사 신청 내역이 없습니다. 상단 &lsquo;월별 신청 링크 열기&rsquo;에서 당직이나
-                휴가를 입력할 수 있습니다.
-              </p>
-            ) : (
-              <ul className="wr-approval-list">
-                {pharmacistMonthRequests.map((req) => (
-                  <li key={req.id} className={`portal-req-item status-${req.status}`}>
-                    <div className="portal-req-main">
-                      <strong>{req.requesterName}</strong>
-                      <span>
-                        {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
-                        {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
-                      </span>
-                      {req.reason && <small>{req.reason}</small>}
-                    </div>
-                    <div className="portal-req-meta">
-                      {req.status === "pending" ? (
-                        <>
-                          <button
-                            type="button"
-                            className="wr-approve-btn"
-                            disabled={isViewerMode}
-                            onClick={() => {
-                              onApproveRequest(req);
-                              setStatusMessage(
-                                `${req.requesterName}님의 ${req.dateKey} 신청을 승인하여 약사 근무 결과표에 반영했습니다.`
-                              );
-                            }}
-                          >
-                            <Check size={14} /> 승인 (즉시 반영)
-                          </button>
-                          <button
-                            type="button"
-                            className="quiet"
-                            disabled={isViewerMode}
-                            onClick={() => onRejectRequest(req.id)}
-                          >
-                            <X size={14} /> 반려
-                          </button>
-                        </>
-                      ) : (
-                        <span className={`portal-status-pill ${req.status}`}>
-                          {req.status === "approved"
-                            ? req.autoApproved
-                              ? "자동 승인·반영 완료"
-                              : "승인·반영 완료"
-                            : "반려됨"}
+            <button
+              type="button"
+              className="wr-approval-accordion-toggle"
+              aria-expanded={pharmacistApprovalOpen}
+              onClick={() => setPharmacistApprovalOpen((open) => !open)}
+            >
+              <span className="wr-approval-title-group">
+                {pharmacistApprovalOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                <span>
+                  약사 변경·당직·휴가 승인 관리 (대기 {pharmacistPendingCount}건 / 전체{" "}
+                  {pharmacistMonthRequests.length}건)
+                </span>
+              </span>
+              <span className="wr-approval-toggle-hint">
+                {pharmacistApprovalOpen ? "접기" : "펼치기"}
+              </span>
+            </button>
+            {pharmacistApprovalOpen && (
+              pharmacistMonthRequests.length === 0 ? (
+                <p className="portal-empty">
+                  이번 달 약사 신청 내역이 없습니다. 상단 &lsquo;월별 신청·확인 링크 열기&rsquo;에서
+                  당직이나 휴가를 입력할 수 있습니다.
+                </p>
+              ) : (
+                <ul className="wr-approval-list">
+                  {pharmacistMonthRequests.map((req) => (
+                    <li key={req.id} className={`portal-req-item status-${req.status}`}>
+                      <div className="portal-req-main">
+                        <strong>{req.requesterName}</strong>
+                        <span>
+                          {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
+                          {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
                         </span>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                        {req.reason && <small>{req.reason}</small>}
+                      </div>
+                      <div className="portal-req-meta">
+                        {req.status === "pending" ? (
+                          <>
+                            <button
+                              type="button"
+                              className="wr-approve-btn"
+                              disabled={isViewerMode}
+                              onClick={() => {
+                                onApproveRequest(req);
+                                setStatusMessage(
+                                  `${req.requesterName}님의 ${req.dateKey} 신청을 승인하여 약사 근무 결과표에 반영했습니다.`
+                                );
+                              }}
+                            >
+                              <Check size={14} /> 승인 (즉시 반영)
+                            </button>
+                            <button
+                              type="button"
+                              className="quiet"
+                              disabled={isViewerMode}
+                              onClick={() => onRejectRequest(req.id)}
+                            >
+                              <X size={14} /> 반려
+                            </button>
+                          </>
+                        ) : (
+                          <span className={`portal-status-pill ${req.status}`}>
+                            {req.status === "approved"
+                              ? req.autoApproved
+                                ? "자동 승인·반영 완료"
+                                : "승인·반영 완료"
+                              : "반려됨"}
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )
             )}
           </section>
 
@@ -743,70 +760,83 @@ export function WorkResultTab({
       ) : (
         <>
           <section className="panel wr-approval-panel no-print">
-            <div className="wr-approval-head">
-              <h3>
-                직원 변경·휴가·당직·신입교육 승인 관리 (대기 {staffPendingCount}건 / 전체{" "}
-                {staffMonthRequests.length}건)
-              </h3>
-            </div>
-            {staffMonthRequests.length === 0 ? (
-              <p className="portal-empty">
-                {firebaseReady && authUser
-                  ? "실시간 연동 중 · 직원이 공유 링크에서 Google 로그인 후 휴가·당직을 신청하면 코드 전달 없이 이곳에 바로 표시됩니다."
-                  : "이번 달 접수된 직원 신청 내역이 없습니다."}
-              </p>
-            ) : (
-              <ul className="wr-approval-list">
-                {staffMonthRequests.map((req) => (
-                  <li key={req.id} className={`portal-req-item status-${req.status}`}>
-                    <div className="portal-req-main">
-                      <strong>
-                        [{req.staffRole === "N" ? "N 나이트" : "D 데이"}] {req.requesterName}
-                      </strong>
-                      <span>
-                        {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
-                        {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
-                      </span>
-                      {req.reason && <small>{req.reason}</small>}
-                    </div>
-                    <div className="portal-req-meta">
-                      {req.status === "pending" ? (
-                        <>
-                          <button
-                            type="button"
-                            className="wr-approve-btn"
-                            disabled={isViewerMode}
-                            onClick={() => {
-                              onApproveRequest(req);
-                              setStatusMessage(
-                                `${req.requesterName}님의 ${req.dateKey} "${PORTAL_REQUEST_TYPE_LABELS[req.requestType]}" 신청을 승인하여 근무 결과표·연차 현황에 즉시 반영했습니다.`
-                              );
-                            }}
-                          >
-                            <Check size={14} /> 승인 (결과표 반영)
-                          </button>
-                          <button
-                            type="button"
-                            className="quiet"
-                            disabled={isViewerMode}
-                            onClick={() => onRejectRequest(req.id)}
-                          >
-                            <X size={14} /> 반려
-                          </button>
-                        </>
-                      ) : (
-                        <span className={`portal-status-pill ${req.status}`}>
-                          {req.status === "approved"
-                            ? req.autoApproved
-                              ? "자동 승인·반영 완료"
-                              : "승인·반영 완료"
-                            : "반려됨"}
+            <button
+              type="button"
+              className="wr-approval-accordion-toggle"
+              aria-expanded={staffApprovalOpen}
+              onClick={() => setStaffApprovalOpen((open) => !open)}
+            >
+              <span className="wr-approval-title-group">
+                {staffApprovalOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                <span>
+                  직원 변경·휴가·당직·신입교육 승인 관리 (대기 {staffPendingCount}건 / 전체{" "}
+                  {staffMonthRequests.length}건)
+                </span>
+              </span>
+              <span className="wr-approval-toggle-hint">
+                {staffApprovalOpen ? "접기" : "펼치기"}
+              </span>
+            </button>
+            {staffApprovalOpen && (
+              staffMonthRequests.length === 0 ? (
+                <p className="portal-empty">
+                  {firebaseReady && authUser
+                    ? "실시간 연동 중 · 직원이 공유 링크에서 Google 로그인 후 휴가·당직을 신청하면 코드 전달 없이 이곳에 바로 표시됩니다."
+                    : "이번 달 접수된 직원 신청 내역이 없습니다."}
+                </p>
+              ) : (
+                <ul className="wr-approval-list">
+                  {staffMonthRequests.map((req) => (
+                    <li key={req.id} className={`portal-req-item status-${req.status}`}>
+                      <div className="portal-req-main">
+                        <strong>
+                          [{req.staffRole === "N" ? "N 나이트" : "D 데이"}] {req.requesterName}
+                        </strong>
+                        <span>
+                          {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
+                          {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
                         </span>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                        {req.reason && <small>{req.reason}</small>}
+                      </div>
+                      <div className="portal-req-meta">
+                        {req.status === "pending" ? (
+                          <>
+                            <button
+                              type="button"
+                              className="wr-approve-btn"
+                              disabled={isViewerMode}
+                              onClick={() => {
+                                onApproveRequest(req);
+                                setStatusMessage(
+                                  `${req.requesterName}님의 ${req.dateKey} "${PORTAL_REQUEST_TYPE_LABELS[req.requestType]}" 신청을 승인하여 근무 결과표·연차 현황에 즉시 반영했습니다.`
+                                );
+                              }}
+                            >
+                              <Check size={14} /> 승인 (결과표 반영)
+                            </button>
+                            <button
+                              type="button"
+                              className="quiet"
+                              disabled={isViewerMode}
+                              onClick={() => onRejectRequest(req.id)}
+                            >
+                              <X size={14} /> 반려
+                            </button>
+                          </>
+                        ) : (
+                          <span className={`portal-status-pill ${req.status}`}>
+                            {req.status === "approved"
+                              ? req.autoApproved
+                                ? "자동 승인·반영 완료"
+                                : "승인·반영 완료"
+                              : "반려됨"}
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )
             )}
           </section>
           <div className="panel work-result-toolbar no-print">

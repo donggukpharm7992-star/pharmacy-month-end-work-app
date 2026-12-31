@@ -3476,3 +3476,50 @@ button:disabled {
   border: 1px solid #f0b3ad;
   color: #b42318;
 }
+
+/* =========================================================
+   숫자 입력 스피너 제거(전월이월 음수 값 가시성 확보) + 승인란 아코디언
+   ========================================================= */
+.wr-num-input {
+  -moz-appearance: textfield;
+  appearance: textfield;
+  padding: 0 1px !important;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.wr-num-input::-webkit-outer-spin-button,
+.wr-num-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.wr-approval-accordion-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: #8f3d00;
+  font-size: 14px;
+  font-weight: 800;
+  text-align: left;
+}
+
+.wr-approval-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wr-approval-toggle-hint {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffe8d2;
+  color: #8f3d00;
+}
