@@ -26,6 +26,7 @@ Build and maintain the pharmacy month-end work app without changing the source E
 - Schedule automation belongs in `src/domain/schedule.ts`.
 - Staff assignment rotation belongs in `src/domain/taskRotation.ts`.
 - Print grouping belongs in `src/domain/documents.ts`.
+- All alert popups must follow `src/alertPolicy.ts` (`usePersistentAlertPopup`): "닫기" closes for the current session only (re-opens on next visit), while "확인했습니다" permanently acknowledges in localStorage so it does not re-appear.
 
 ## Editing Guidance
 
