@@ -180,3 +180,170 @@ export async function downloadAssignmentExcel(
     forcePickNewFolder: options.forcePickNewFolder
   });
 }
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * 직원/약사 업무 분장 엑셀 출력과 1:1 동일한 레이아웃의 A4 가로 인쇄용 HTML을 생성합니다.
+ */
+export function buildAssignmentPrintHtml(options: AssignmentExcelOptions): string {
+  const colCount = options.headers.length;
+  const widths =
+    options.columnWidths && options.columnWidths.length === colCount
+      ? options.columnWidths
+      : Array.from({ length: colCount }, () => 16);
+  const totalWidth = widths.reduce((sum, w) => sum + w, 0) || 1;
+  const colPct = widths.map((w) => ((w / totalWidth) * 100).toFixed(2));
+
+  const rawSubtitle = formatAnnualLeaveSubtitle(options.subtitle ?? "");
+  const subtitleText = rawSubtitle ? `(${rawSubtitle})` : "";
+
+  const headerCellsHtml = options.headers
+    .map((h) => `<th>${escapeHtml(h)}</th>`)
+    .join("");
+
+  const bodyRowsHtml = options.rows
+    .map((rowCells) => {
+      let colCursor = 1;
+      const tds = rowCells
+        .map((rawCell) => {
+          const cellDef: AssignmentExcelCell =
+            typeof rawCell === "string" ? { value: rawCell } : rawCell;
+          const span = Math.max(
+            1,
+            Math.min(cellDef.colSpan ?? 1, colCount - colCursor + 1)
+          );
+          const startCol = colCursor;
+          colCursor += span;
+          const classes = [
+            startCol === 1 ? "first-col" : "",
+            cellDef.highlightRed ? "highlight-red" : ""
+          ]
+            .filter(Boolean)
+            .join(" ");
+          const spanAttr = span > 1 ? ` colspan="${span}"` : "";
+          const classAttr = classes ? ` class="${classes}"` : "";
+          const content = escapeHtml(cellDef.value).replace(/\r?\n/g, "<br />");
+          return `<td${spanAttr}${classAttr}>${content}</td>`;
+        })
+        .join("");
+      return `<tr>${tds}</tr>`;
+    })
+    .join("\n");
+
+  const colgroupHtml = colPct.map((pct) => `<col style="width: ${pct}%" />`).join("");
+
+  const bodyFontPt = Math.max(7.5, Math.min(10, (options.bodyFontSize ?? 9.5) * 0.92));
+  const headerFontPt = Math.max(8, Math.min(10.5, (options.headerFontSize ?? 10.5) * 0.92));
+
+  return `<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(options.title)}</title>
+  <style>
+    @page { size: A4 landscape; margin: 8mm 6mm; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      background: #ffffff;
+      color: #111827;
+      font-family: "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .sheet-title {
+      text-align: center;
+      font-size: 20pt;
+      font-weight: 800;
+      margin: 0;
+      line-height: 1.3;
+    }
+    .sheet-subtitle {
+      text-align: center;
+      font-size: 11pt;
+      font-weight: 700;
+      color: #334155;
+      margin: 3px 0 10px;
+    }
+    .sheet-spacer {
+      height: 10px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    th, td {
+      border: 1px solid #525b63;
+      text-align: center;
+      vertical-align: middle;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      padding: 3px 4px;
+      line-height: 1.28;
+    }
+    th {
+      background: #eef2f4;
+      font-size: ${headerFontPt.toFixed(1)}pt;
+      font-weight: 700;
+      color: #111827;
+    }
+    td {
+      font-size: ${bodyFontPt.toFixed(1)}pt;
+      color: #111827;
+    }
+    td.first-col {
+      background: #fafafa;
+      font-weight: 700;
+    }
+    td.highlight-red {
+      background: #fef2f2;
+      color: #b91c1c;
+      font-weight: 700;
+    }
+    @media print {
+      body { padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <h1 class="sheet-title">${escapeHtml(options.title)}</h1>
+  ${subtitleText ? `<div class="sheet-subtitle">${escapeHtml(subtitleText)}</div>` : '<div class="sheet-spacer"></div>'}
+  <table>
+    <colgroup>${colgroupHtml}</colgroup>
+    <thead>
+      <tr>${headerCellsHtml}</tr>
+    </thead>
+    <tbody>
+      ${bodyRowsHtml}
+    </tbody>
+  </table>
+</body>
+</html>`;
+}
+
+/**
+ * 엑셀 출력과 동일한 양식으로 새 인쇄 창을 열어 인쇄합니다.
+ * 팝업이 차단된 경우 false를 반환합니다.
+ */
+export function printAssignmentExcelLayout(options: AssignmentExcelOptions): boolean {
+  const win = window.open("", "_blank", "width=1280,height=860");
+  if (!win) return false;
+  const html = buildAssignmentPrintHtml(options);
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  window.setTimeout(() => {
+    win.focus();
+    win.print();
+  }, 200);
+  return true;
+}
