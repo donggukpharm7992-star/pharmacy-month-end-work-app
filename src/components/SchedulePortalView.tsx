@@ -18,6 +18,7 @@ import {
   buildDailyPortalOverlay,
   encodeRequestTransferCode,
   evaluatePortalRequestApproval,
+  filterVisibleAnnualLeaveRows,
   filterVisiblePortalRequests,
   isWithinAutoApproveHours,
   PORTAL_REQUEST_TYPE_LABELS,
@@ -172,6 +173,16 @@ export function SchedulePortalView({
     () =>
       myMapping ? leaveRows.find((r) => r.member.id === myMapping.memberId) ?? null : null,
     [leaveRows, myMapping]
+  );
+
+  const visibleLeaveRows = useMemo(
+    () =>
+      filterVisibleAnnualLeaveRows({
+        leaveRows,
+        isAdmin,
+        mappedMemberId: myMapping?.memberId
+      }),
+    [isAdmin, leaveRows, myMapping?.memberId]
   );
 
   const visibleWeeks = useMemo(
@@ -1338,14 +1349,27 @@ export function SchedulePortalView({
         )}
         <div className="section-title">
           <h2>
-            {workResultSheet.year}년 {workResultSheet.month}월 직원 연차 현황
+            {workResultSheet.year}년 {workResultSheet.month}월{" "}
+            {isAdmin ? "직원 연차 현황" : "내 연차 현황"}
           </h2>
           <p>
-            입사 1개월마다 1개 발생(1년 미만 최대 11개), 1년 경과 시 15개 발생(퇴사 시까지 총 26개 고정).
-            나이트(N) 직원은 연차 표기를 비워둡니다.
+            {isAdmin
+              ? "관리자 계정으로 전체 직원 연차 현황을 표시합니다. 입사 1개월마다 1개 발생(1년 미만 최대 11개), 1년 경과 시 15개 발생(퇴사 시까지 총 26개 고정)."
+              : "로그인한 본인 연차 현황만 표시됩니다. 입사 1개월마다 1개 발생(1년 미만 최대 11개), 1년 경과 시 15개 발생(퇴사 시까지 총 26개 고정)."}
           </p>
         </div>
 
+        {!isAdmin && firebaseReady && !authUser ? (
+          <p className="portal-empty">
+            Google 로그인 후 본인 연차 현황만 확인할 수 있습니다.
+          </p>
+        ) : !isAdmin && !myMapping ? (
+          <p className="portal-empty">
+            상단에서 본인 이름을 Google 계정과 연결하면 본인 연차 현황을 확인할 수 있습니다.
+          </p>
+        ) : visibleLeaveRows.length === 0 ? (
+          <p className="portal-empty">표시할 본인 연차 정보가 없습니다.</p>
+        ) : (
         <div className="wr-table-scroll">
           <table className="wr-leave-table">
             <thead>
@@ -1363,7 +1387,7 @@ export function SchedulePortalView({
               </tr>
             </thead>
             <tbody>
-              {leaveRows.map((row) => {
+              {visibleLeaveRows.map((row) => {
                 const isNight = row.isNight;
                 const isMyRow = Boolean(myMapping && myMapping.memberId === row.member.id);
                 const rowClass = [
@@ -1397,6 +1421,7 @@ export function SchedulePortalView({
             </tbody>
           </table>
         </div>
+        )}
       </section>
       )}
 

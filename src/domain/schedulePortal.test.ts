@@ -10,6 +10,7 @@ import {
   encodeRequestTransferCode,
   evaluatePortalRequestApproval,
   extractMonthScheduleCellEdits,
+  filterVisibleAnnualLeaveRows,
   filterVisiblePortalRequests,
   parsePortalParams,
   resolvePortalSchedule,
@@ -507,5 +508,58 @@ describe("schedulePortal helpers", () => {
       firebaseReady: true
     });
     expect(anonVisible).toEqual([]);
+  });
+
+  it("shows only the logged-in staff member's annual leave row to non-admins and all rows to admins", () => {
+    const leaveRows = [
+      {
+        no: 1,
+        member: { id: "D:김서훈", name: "김서훈", role: "D" as const },
+        isNight: false,
+        hireDate: "2025-01-01",
+        tenureLabel: "1년 11개월",
+        stageLabel: "1년 이상 (15일)",
+        accruedDays: 26,
+        adjustment: 0,
+        priorUsedDays: 5,
+        currentMonthUsedDays: 1,
+        remainingDays: 20,
+        note: ""
+      },
+      {
+        no: 2,
+        member: { id: "D:박종연", name: "박종연", role: "D" as const },
+        isNight: false,
+        hireDate: "2026-03-01",
+        tenureLabel: "9개월",
+        stageLabel: "1년 미만 (월 1일)",
+        accruedDays: 9,
+        adjustment: 0,
+        priorUsedDays: 2,
+        currentMonthUsedDays: 0,
+        remainingDays: 7,
+        note: ""
+      }
+    ];
+
+    expect(
+      filterVisibleAnnualLeaveRows({ leaveRows, isAdmin: true }).map((r) => r.member.name)
+    ).toEqual(["김서훈", "박종연"]);
+
+    expect(
+      filterVisibleAnnualLeaveRows({
+        leaveRows,
+        isAdmin: false,
+        mappedMemberId: "D:박종연"
+      }).map((r) => r.member.name)
+    ).toEqual(["박종연"]);
+
+    expect(
+      filterVisibleAnnualLeaveRows({
+        leaveRows,
+        isAdmin: false,
+        mappedMemberId: null
+      })
+    ).toEqual([]);
   });
 });

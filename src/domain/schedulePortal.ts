@@ -5,6 +5,7 @@ import {
   calculateNightSettlement,
   DailyHeadcount,
   MonthWorkResultEdits,
+  StaffAnnualLeaveRow,
   StaffWorkResultSheet,
   StaffWorkRole,
   staffMemberId,
@@ -904,6 +905,18 @@ export function filterVisiblePortalRequests(options: {
     }
     return false;
   });
+}
+
+export function filterVisibleAnnualLeaveRows(options: {
+  leaveRows: StaffAnnualLeaveRow[];
+  isAdmin: boolean;
+  mappedMemberId?: string | null;
+}): StaffAnnualLeaveRow[] {
+  const { leaveRows, isAdmin, mappedMemberId } = options;
+  if (isAdmin) return leaveRows;
+  const targetId = mappedMemberId?.trim() ?? "";
+  if (!targetId) return [];
+  return leaveRows.filter((row) => row.member.id === targetId);
 }
 
 export function encodeRequestTransferCode(request: ScheduleChangeRequest): string {
