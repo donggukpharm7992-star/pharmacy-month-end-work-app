@@ -18,10 +18,16 @@ import {
   doc,
   Firestore,
   getFirestore,
+  getDocsFromServer,
+  query,
+  runTransaction,
+  serverTimestamp,
+  where,
   onSnapshot,
   setDoc
 } from "firebase/firestore";
-import { ScheduleChangeRequest } from "./domain/schedulePortal";
+import { checkDutyRequest, preparePortalSubmission, ScheduleChangeRequest } from "./domain/schedulePortal";
+import { MonthSchedule } from "./domain/schedule";
 import {
   normalizeEmail,
   StaffEmailMapping,
@@ -330,7 +336,9 @@ export function subscribePortalRequests(
   if (!fb) return () => {};
   return onSnapshot(
     collection(fb.db, "portalRequests"),
+    { includeMetadataChanges: true },
     (snap) => {
+      if (snap.metadata.hasPendingWrites || snap.metadata.fromCache) return;
       const list: ScheduleChangeRequest[] = [];
       snap.forEach((docSnap) => {
         const data = docSnap.data() as ScheduleChangeRequest;
@@ -343,13 +351,65 @@ export function subscribePortalRequests(
   );
 }
 
-export async function writePortalRequestToCloud(
-  request: ScheduleChangeRequest & { createdByEmail?: string; createdByUid?: string }
-): Promise<boolean> {
+export function subscribePortalContacts(uid: string, admin: boolean, callback: (values: Record<string, string>) => void) {
   const fb = ensureFirebase();
-  if (!fb) return false;
-  await setDoc(doc(fb.db, "portalRequests", request.id), stripUndefined(request));
-  return true;
+  if (!fb) return () => {};
+  const contacts = collection(fb.db, "portalContacts");
+  return onSnapshot(admin ? contacts : query(contacts, where("uid", "==", uid)), snap => {
+    callback(Object.fromEntries(snap.docs.map(item => [item.id, item.data().contact])));
+  }, () => callback({}));
+}
+
+export async function writePortalRequestToCloud(
+  request: ScheduleChangeRequest,
+  action: "submit" | "decide",
+  schedule: MonthSchedule,
+  sheet: StaffWorkResultSheet,
+  edits: Record<string, string>
+) {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("클라우드 연결을 확인해 주세요.");
+  const { db } = fb;
+  const revision = doc(db, "portalDayRevisions", request.dateKey);
+  const ref = doc(db, "portalRequests", request.id);
+  return runTransaction(db, async tx => {
+    // 같은 날짜에 다른 신청이 먼저 저장되면 트랜잭션 전체를 재시도한다.
+    await tx.get(revision);
+    const month = await tx.get(doc(db, "workResultMonths", request.monthKey));
+    const published = month.data()?.sheet as StaffWorkResultSheet | undefined;
+    const latestSchedule = published?.publishedSchedule ?? schedule;
+    const latestEdits = published?.publishedScheduleCellEdits ?? edits;
+    const daily = await getDocsFromServer(query(collection(db, "portalRequests"), where("dateKey", "==", request.dateKey)));
+    const requests = daily.docs.map(item => item.data() as ScheduleChangeRequest);
+    const existing = await tx.get(ref);
+    if (action === "decide") {
+      if (!existing.exists() || existing.data().status !== "pending") {
+        throw new Error("이미 처리되었거나 철회된 신청입니다.");
+      }
+      if (request.status === "approved") checkDutyRequest(request, latestSchedule, requests, latestEdits);
+      tx.update(ref, stripUndefined({ status: request.status, decidedAt: request.decidedAt, approvedByName: request.approvedByName }));
+      tx.set(revision, { updatedAt: serverTimestamp() });
+      return { request, withdraw: undefined };
+    }
+    if (existing.exists()) throw new Error("이미 등록된 신청입니다.");
+    if (!published?.portalApproved) throw new Error("관리자가 게시한 월의 신청만 가능합니다.");
+    const result = preparePortalSubmission(request, requests, latestSchedule, published ?? sheet, latestEdits);
+    if (result.withdraw) {
+      const target = doc(db, "portalRequests", result.withdraw);
+      const current = (await tx.get(target)).data();
+      if (current?.status !== "pending" || current.requestType !== "duty_assign" ||
+          current.createdByUid !== request.createdByUid) throw new Error("본인이 등록한 대기 신청만 철회할 수 있습니다.");
+      tx.delete(target);
+    } else {
+      const { emergencyContact, ...data } = result.request;
+      tx.set(ref, stripUndefined(data));
+      if (emergencyContact) {
+        tx.set(doc(db, "portalContacts", request.id), { uid: request.createdByUid, contact: emergencyContact });
+      }
+    }
+    tx.set(revision, { updatedAt: serverTimestamp() });
+    return result;
+  });
 }
 
 export async function publishWorkResultMonthToCloud(

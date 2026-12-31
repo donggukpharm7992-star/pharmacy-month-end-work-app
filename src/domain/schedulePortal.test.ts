@@ -1,3 +1,4 @@
+import { buildLeaveApplicationForms } from "./leaveForm";
 import { describe, expect, it } from "vitest";
 import { buildMonthSchedule, defaultNightStaffPositions } from "./schedule";
 import {
@@ -15,6 +16,8 @@ import {
   filterVisiblePortalRequests,
   isOnOrAfterNextMonthThird,
   parsePortalParams,
+  preparePortalSubmission,
+  PORTAL_REQUEST_TYPE_LABELS,
   pickDefaultPortalMonth,
   resolvePortalSchedule,
   resolveVisiblePortalMonths,
@@ -26,10 +29,110 @@ import {
   buildStaffWorkResultSheet,
   DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES,
   staffMemberId,
+  workResultApprovalContent,
   workResultCellKey
 } from "./workResult";
 
 describe("schedulePortal helpers", () => {
+  it("restores the displaced HD after cancellation and handles a second swap", () => {
+    const opts = { nightStaffPositions: defaultNightStaffPositions, weekendStaff: ["A", "B", "C"] };
+    const schedule = buildMonthSchedule(2027, 1, opts);
+    const edits = { "2027-01-01:lowerMorningStaff": "A" };
+    const base = buildStaffWorkResultSheet({ ...opts, schedule, scheduleCellEdits: edits });
+    const req: ScheduleChangeRequest = {
+      id: "a", monthKey: "2027-01", dateKey: "2027-01-01", group: "staff", staffRole: "D",
+      requesterName: "B", requestType: "duty_assign", status: "approved", reason: "", createdAt: "2026-12-01"
+    };
+    const cancel: ScheduleChangeRequest = { ...req, id: "b", requestType: "duty_cancel", createdAt: "2026-12-03" };
+    const types = Object.keys(PORTAL_REQUEST_TYPE_LABELS);
+    expect(types[types.indexOf("duty_assign") + 1]).toBe("duty_cancel");
+    expect(preparePortalSubmission(cancel, [{ ...req, status: "pending" }], schedule, base, edits).withdraw).toBe("a");
+    expect(preparePortalSubmission(cancel, [req], schedule, base, edits).request.status).toBe("pending");
+    expect(() => preparePortalSubmission(cancel, [], schedule, base, edits)).toThrow("취소할 당직");
+    const changed = applyApprovedRequestsToSheet(base, [req], schedule, edits);
+    const hd = (sheet: typeof base) => sheet.rows.filter(r => r.days[0] === "HD").map(r => r.member.name);
+    expect(hd(changed)).toEqual(["B"]);
+    const published = { ...changed, publishedAt: "2026-12-02" };
+    expect(hd(applyApprovedRequestsToSheet(published, [req, { ...cancel, status: "pending" }], schedule, edits))).toEqual(["B"]);
+    const restored = applyApprovedRequestsToSheet(published, [cancel, req], schedule, edits);
+    expect(hd(restored)).toEqual(["A"]);
+    expect(restored.dailyHeadcounts).toEqual(base.dailyHeadcounts);
+    expect(buildDailyPortalOverlay(schedule, restored, [cancel, req], edits)[req.dateKey].dutyChangesByRowId).toEqual({});
+    const replay = applyApprovedRequestsToMonthEdits({ cells: {}, nightOverrides: {} }, [cancel, req], req.monthKey, schedule, edits);
+    expect(hd(buildStaffWorkResultSheet({ ...opts, schedule, scheduleCellEdits: edits, monthEdits: replay }))).toEqual(["A"]);
+    const swap: ScheduleChangeRequest = { ...cancel, requestType: "duty_swap", swapTargetName: "C" };
+    expect(hd(applyApprovedRequestsToSheet(base, [swap, req], schedule, edits))).toEqual(["C"]);
+    expect(hd(applyApprovedRequestsToSheet(base, [{ ...cancel, requesterName: "A" }], schedule, edits))).toEqual([]);
+  });
+
+  it("checks hours and capacity again at submission and invalidates changed approvals", () => {
+    const opts = { nightStaffPositions: defaultNightStaffPositions, weekendStaff: ["A", "B", "C"] };
+    const schedule = buildMonthSchedule(2027, 1, opts);
+    const base = { ...opts, schedule, scheduleCellEdits: {} };
+    const sheet = buildStaffWorkResultSheet(base);
+    const req: ScheduleChangeRequest = {
+      id: "a", monthKey: "2027-01", dateKey: "2027-01-04", group: "staff", staffRole: "D",
+      requesterName: "B", requestType: "annual", status: "pending", reason: "", createdAt: "2026-12-01"
+    };
+    const before = new Date("2026-12-10T16:59:00+09:00");
+    const after = new Date("2026-12-10T17:01:00+09:00");
+    const first = preparePortalSubmission(req, [], schedule, sheet, {}, before).request;
+    expect(first.status).toBe("approved");
+    expect(preparePortalSubmission(req, [], schedule, sheet, {}, after).request.status).toBe("pending");
+    expect(preparePortalSubmission({ ...req, requesterName: "A" }, [first], schedule, sheet, {}, before).request.status).toBe("pending");
+    expect(() => preparePortalSubmission(req, [first], schedule, sheet, {}, before)).toThrow("이미 승인");
+    const signed = { cells: {}, nightOverrides: {}, managerApproved: true, finalized: true, approvalContent: workResultApprovalContent(sheet) };
+    expect(buildStaffWorkResultSheet({ ...base, monthEdits: signed }).managerApproved).toBe(true);
+    const edited = applyApprovedRequestsToMonthEdits(signed, [first], req.monthKey, schedule);
+    expect(buildStaffWorkResultSheet({ ...base, monthEdits: edited }).managerApproved).toBe(false);
+    const cancel = { ...first, id: "z", requestType: "leave_cancel" as const, createdAt: "2026-12-02" };
+    expect(applyApprovedRequestsToMonthEdits(edited, [cancel, first], req.monthKey, schedule).cells).toEqual({});
+  });
+
+  it("keeps the other Saturday duty and restores the applicant's previous work code", () => {
+    const opts = { nightStaffPositions: defaultNightStaffPositions, weekendStaff: ["A", "B", "C"] };
+    const schedule = buildMonthSchedule(2027, 1, opts);
+    const edits = { "2027-01-02:morningStaff": "A/B" };
+    const req: ScheduleChangeRequest = {
+      id: "1", monthKey: "2027-01", dateKey: "2027-01-02", group: "staff", staffRole: "D",
+      requesterName: "A", requestType: "duty_cancel", status: "approved", reason: "", createdAt: "2026-12-01"
+    };
+    const assign: ScheduleChangeRequest = { ...req, id: "2", requesterName: "C", requestType: "duty_assign", createdAt: "2026-12-02" };
+    const cancel = { ...req, id: "3", requesterName: "C", createdAt: "2026-12-03" };
+    const cells = { "D:C:2": "공" };
+    const base = buildStaffWorkResultSheet({ ...opts, schedule, scheduleCellEdits: edits, monthEdits: { cells, nightOverrides: {} } });
+    const published = applyApprovedRequestsToSheet(base, [assign, req], schedule, edits);
+    const result = applyApprovedRequestsToSheet({
+      ...published, approvedRequestIds: ["1", "2"], publishedBaseCells: cells
+    }, [cancel, assign, req], schedule, edits);
+    expect(result.rows.filter(row => row.days[1] === "HD").map(row => row.member.name)).toEqual(["B"]);
+    expect(result.rows.find(row => row.member.name === "C")?.days[1]).toBe("공");
+    const changes = buildDailyPortalOverlay(schedule, result, [cancel, assign, req], edits);
+    expect(changes[req.dateKey].dutyChangesByRowId.morningStaff).toEqual({ struckNames: ["A"], addedNames: [] });
+  });
+
+  it("uses one active form and restores HD and N after leave cancellation", () => {
+    const opts = { nightStaffPositions: defaultNightStaffPositions, weekendStaff: ["A", "B", "C"] };
+    const schedule = buildMonthSchedule(2027, 1, opts);
+    const sheet = buildStaffWorkResultSheet({ ...opts, schedule, scheduleCellEdits: {} });
+    for (const code of ["HD", "N"] as const) {
+      const row = sheet.rows.find(r => r.days.includes(code))!;
+      const index = row.days.indexOf(code);
+      const req: ScheduleChangeRequest = {
+        id: "a", monthKey: "2027-01", dateKey: schedule.days[index].dateKey, group: "staff",
+        staffRole: row.member.role, requesterName: row.member.name, requestType: "annual",
+        status: "approved", reason: "", createdAt: "2026-12-01"
+      };
+      const half: ScheduleChangeRequest = { ...req, id: "b", requestType: "half", createdAt: "2026-12-02" };
+      const cancel: ScheduleChangeRequest = { ...req, id: "c", requestType: "leave_cancel", createdAt: "2026-12-03" };
+      const forms = buildLeaveApplicationForms({ requests: [half, req], leaveRows: [] });
+      expect(forms.filter(f => f.isApproved).map(f => f.usedLeave)).toEqual([0.5]);
+      const changed = applyApprovedRequestsToSheet(sheet, [half, req], schedule);
+      const restored = applyApprovedRequestsToSheet({ ...changed, publishedAt: "2026-12-02" }, [cancel, half, req], schedule);
+      expect(restored.rows.find(r => r.member.id === row.member.id)?.days[index]).toBe(code);
+    }
+  });
+
   it("builds clean permanent /p/ portal URLs and parses both /p/ and legacy query params", () => {
     const url = buildMonthlyPortalUrl(
       "https://donggukpharm7992-star.github.io/pharmacy-month-end-work-app/",
@@ -133,9 +236,9 @@ describe("schedulePortal helpers", () => {
       (d) => d.weekday >= 1 && d.weekday <= 5 && !d.holiday && d.events.length === 0
     )!;
 
-    const weekdayWorkHour = new Date(2026, 11, 10, 10, 0, 0); // 목요일 10:00 (근무시간)
-    const afterWorkHour = new Date(2026, 11, 10, 18, 0, 0); // 목요일 18:00 (근무시간 외)
-    const weekendHour = new Date(2026, 11, 12, 10, 0, 0); // 토요일 10:00 (주말)
+    const weekdayWorkHour = new Date("2026-12-10T10:00:00+09:00"); // 목요일 10:00 (근무시간)
+    const afterWorkHour = new Date("2026-12-10T18:00:00+09:00"); // 목요일 18:00 (근무시간 외)
+    const weekendHour = new Date("2026-12-12T10:00:00+09:00"); // 토요일 10:00 (주말)
 
     // 1. 휴가 금지일 -> isBlockedDay=true, manual_approval
     const onBlocked = evaluatePortalRequestApproval({

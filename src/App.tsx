@@ -95,7 +95,8 @@ import { SchedulePortalView } from "./components/SchedulePortalView";
 import {
   applyApprovedRequestsToMonthEdits,
   applyApprovedRequestsToSheet,
-  applyApprovedStaffRequestToMonthEdits,
+  checkDutyRequest,
+  preparePortalSubmission,
   buildDailyPortalOverlay,
   DailyPortalOverlay,
   extractMonthScheduleCellEdits,
@@ -122,6 +123,7 @@ import {
   subscribeAuthUser,
   subscribeConfirmations,
   subscribeEmailMappings,
+  subscribePortalContacts,
   subscribePortalRequests,
   subscribePublishedWorkResultMonths,
   writeConfirmationToCloud,
@@ -421,7 +423,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     "pharmacy-app-schedule-cell-edits",
     {}
   );
-  const [workResultByMonth, setWorkResultByMonth] = useLocalStorageState<WorkResultByMonth>(
+  const [manualResults, setWorkResultByMonth] = useLocalStorageState<WorkResultByMonth>(
     "pharmacy-app-work-result-by-month",
     {}
   );
@@ -430,7 +432,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       "pharmacy-app-staff-annual-leave-profiles",
       {}
     );
-  const [portalRequests, setPortalRequests] = useLocalStorageState<ScheduleChangeRequest[]>(
+  const [storedRequests, setPortalRequests] = useLocalStorageState<ScheduleChangeRequest[]>(
     "pharmacy-app-portal-requests",
     []
   );
@@ -457,7 +459,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === "pharmacy-app-portal-requests" && event.newValue) {
+      if (!firebaseReady && event.key === "pharmacy-app-portal-requests" && event.newValue) {
         try {
           setPortalRequests(JSON.parse(event.newValue) as ScheduleChangeRequest[]);
         } catch {
@@ -485,7 +487,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
-  }, [setPortalRequests, setStaffEmailMappings, setWorkConfirmations]);
+  }, [firebaseReady, setPortalRequests, setStaffEmailMappings, setWorkConfirmations]);
 
   useEffect(() => {
     if (!firebaseReady) {
@@ -514,7 +516,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     const unsubReqs = subscribePortalRequests((cloudReqs) => {
       setPortalRequests((current) => {
         const byId = new Map<string, ScheduleChangeRequest>();
-        for (const item of current) byId.set(item.id, item);
+        for (const item of current) if (!item.createdByUid && !item.createdByEmail) byId.set(item.id, item);
         for (const item of cloudReqs) byId.set(item.id, item);
         return Array.from(byId.values()).sort((a, b) =>
           b.createdAt.localeCompare(a.createdAt)
@@ -532,6 +534,16 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   const isAdminUser = Boolean(
     authUser && adminEmails.includes(normalizeEmail(authUser.email))
   );
+
+  const [contacts, setContacts] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setContacts({});
+    if (!authUser || !firebaseReady) return;
+    return subscribePortalContacts(authUser.uid, isAdminUser, setContacts);
+  }, [authUser, firebaseReady, isAdminUser]);
+  const portalRequests = useMemo(() => storedRequests.map(req =>
+    contacts[req.id] ? { ...req, emergencyContact: contacts[req.id] } : req
+  ), [storedRequests, contacts]);
 
   const pendingPortalRequests = useMemo(
     () => portalRequests.filter((req) => req.status === "pending"),
@@ -987,6 +999,32 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   }
 
   const currentWorkResultMonthKey = workResultMonthKey(year, month);
+  // 수기 입력은 별도로 보존하고 이전 달 이월·연차에도 같은 순서로 승인 내역을 적용한다.
+  const workResultByMonth = useMemo(() => {
+    const results = { ...manualResults };
+    const groups = new Map<string, ScheduleChangeRequest[]>();
+    for (const req of storedRequests) {
+      if (req.status !== "approved" || req.group !== "staff") continue;
+      const group = groups.get(req.monthKey) ?? [];
+      group.push(req);
+      groups.set(req.monthKey, group);
+    }
+    for (const [key, requests] of groups) {
+      const [y, m] = key.split("-").map(Number);
+      const published = isPortalActive ? publishedWorkResultMonths[key] : undefined;
+      const baseSchedule = published?.publishedSchedule ?? (key === currentWorkResultMonthKey ? schedule :
+        applyScheduleDutyEditContinuations(buildMonthSchedule(y, m, {
+          ...lists, nightPharmacistTurnDate
+        }), scheduleCellEdits, lists));
+      results[key] = applyApprovedRequestsToMonthEdits(
+        manualResults[key] ?? { cells: {}, nightOverrides: {} }, requests, key,
+        baseSchedule, published?.publishedScheduleCellEdits ?? scheduleCellEdits
+      );
+    }
+    return results;
+  }, [manualResults, storedRequests, isPortalActive, publishedWorkResultMonths, currentWorkResultMonthKey,
+    schedule, scheduleCellEdits, lists, nightPharmacistTurnDate]);
+
   const currentMonthWorkResultEdits: MonthWorkResultEdits = useMemo(
     () =>
       workResultByMonth[currentWorkResultMonthKey] ?? {
@@ -1036,23 +1074,9 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     ]
   );
 
-  const effectiveMonthWorkResultEdits = useMemo(
-    () =>
-      applyApprovedRequestsToMonthEdits(
-        currentMonthWorkResultEdits,
-        portalRequests,
-        currentWorkResultMonthKey,
-        schedule,
-        scheduleCellEdits
-      ),
-    [
-      currentMonthWorkResultEdits,
-      currentWorkResultMonthKey,
-      portalRequests,
-      schedule,
-      scheduleCellEdits
-    ]
-  );
+  const approvedRequestIds = useMemo(() => storedRequests.filter(req =>
+    req.monthKey === currentWorkResultMonthKey && req.group === "staff" && req.status === "approved"
+  ).map(req => req.id).sort(), [storedRequests, currentWorkResultMonthKey]);
 
   const staffWorkResultSheet = useMemo(
     () =>
@@ -1061,12 +1085,14 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
         scheduleCellEdits,
         nightStaffPositions: lists.nightStaffPositions,
         weekendStaff: lists.weekendStaff,
-        monthEdits: effectiveMonthWorkResultEdits,
+        monthEdits: currentMonthWorkResultEdits,
+        approvedRequestIds,
         prevCarryoverByMemberId,
         profiles: mergedStaffLeaveProfiles
       }),
     [
-      effectiveMonthWorkResultEdits,
+      currentMonthWorkResultEdits,
+      approvedRequestIds,
       lists.nightStaffPositions,
       lists.weekendStaff,
       mergedStaffLeaveProfiles,
@@ -1075,6 +1101,17 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       scheduleCellEdits
     ]
   );
+
+  useEffect(() => {
+    if (isPortalActive || !currentMonthWorkResultEdits.managerApproved || staffWorkResultSheet.managerApproved) return;
+    setWorkResultByMonth(current => {
+      const saved = current[currentWorkResultMonthKey];
+      if (!saved?.managerApproved || saved.managerApprovedAt !== currentMonthWorkResultEdits.managerApprovedAt) return current;
+      return { ...current, [currentWorkResultMonthKey]: {
+        ...saved, finalized: false, managerApproved: false, managerApprovedAt: undefined, approvalContent: undefined
+      } };
+    });
+  }, [isPortalActive, currentMonthWorkResultEdits, currentWorkResultMonthKey, staffWorkResultSheet, setWorkResultByMonth]);
 
   const staffAnnualLeaveRows = useMemo(
     () =>
@@ -1272,78 +1309,20 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     visiblePortalMonths
   ]);
 
-  const [appliedPortalRequestIds, setAppliedPortalRequestIds] = useLocalStorageState<
-    Record<string, boolean>
-  >("pharmacy-app-applied-portal-request-ids", {});
-
-  // 자동 승인된 직원 휴가 요청이 Firestore/로컬에서 들어오면 관리자 근무 결과표·연차 현황에 자동 반영
-  useEffect(() => {
-    const unappliedApprovedStaff = portalRequests.filter(
-      (req) =>
-        req.group === "staff" &&
-        req.status === "approved" &&
-        !appliedPortalRequestIds[req.id]
-    );
-    if (unappliedApprovedStaff.length === 0) return;
-
-    setWorkResultByMonth((current) => {
-      const next = { ...current };
-      for (const req of unappliedApprovedStaff) {
-        const existing = next[req.monthKey] ?? {
-          cells: {},
-          nightOverrides: {},
-          note: "",
-          finalized: false
-        };
-        next[req.monthKey] = applyApprovedStaffRequestToMonthEdits(
-          existing,
-          req,
-          req.monthKey === currentWorkResultMonthKey ? schedule : undefined,
-          scheduleCellEdits
-        );
-      }
-      return next;
-    });
-
-    setAppliedPortalRequestIds((current) => {
-      const next = { ...current };
-      for (const req of unappliedApprovedStaff) {
-        next[req.id] = true;
-      }
-      return next;
-    });
-  }, [appliedPortalRequestIds, portalRequests, setAppliedPortalRequestIds, setWorkResultByMonth]);
-
   async function handleSubmitPortalRequest(request: ScheduleChangeRequest) {
-    const enrichedRequest: ScheduleChangeRequest = authUser
-      ? {
-          ...request,
-          createdByEmail: authUser.email,
-          createdByUid: authUser.uid
-        }
+    const enrichedRequest = authUser
+      ? { ...request, createdByEmail: normalizeEmail(authUser.email), createdByUid: authUser.uid }
       : request;
-    setPortalRequests((current) => [enrichedRequest, ...current]);
-    if (enrichedRequest.group === "staff" && enrichedRequest.status === "approved") {
-      setWorkResultByMonth((current) => {
-        const existing = current[enrichedRequest.monthKey] ?? {
-          cells: {},
-          nightOverrides: {},
-          note: "",
-          finalized: false
-        };
-        return {
-          ...current,
-          [enrichedRequest.monthKey]: applyApprovedStaffRequestToMonthEdits(
-            existing,
-            enrichedRequest
-          )
-        };
-      });
-      setAppliedPortalRequestIds((current) => ({ ...current, [enrichedRequest.id]: true }));
-    }
-    if (firebaseReady && authUser) {
-      await writePortalRequestToCloud(enrichedRequest);
-    }
+    if (firebaseReady && !authUser) throw new Error("로그인 후 다시 시도해 주세요.");
+    const result = firebaseReady
+      ? await writePortalRequestToCloud(enrichedRequest, "submit", portalScheduleState.schedule,
+          portalWorkResultSheet, portalScheduleState.scheduleCellEdits)
+      : preparePortalSubmission(enrichedRequest, portalRequests, schedule, staffWorkResultSheet, scheduleCellEdits);
+    const { emergencyContact, ...saved } = result.request;
+    setPortalRequests(current => result.withdraw
+      ? current.filter(item => item.id !== result.withdraw)
+      : [firebaseReady ? saved : result.request, ...current.filter(item => item.id !== saved.id)]);
+    return result.withdraw ? "withdrawn" : result.request.status;
   }
 
   async function handleSignInGoogle() {
@@ -1408,10 +1387,8 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   }
 
   async function handleConfirmWorkRow(confirmation: StaffWorkConfirmation) {
+    if (firebaseReady && authUser) await writeConfirmationToCloud(confirmation);
     setWorkConfirmations((current) => ({ ...current, [confirmation.id]: confirmation }));
-    if (firebaseReady && authUser) {
-      await writeConfirmationToCloud(confirmation);
-    }
   }
 
   async function handlePublishMonthToCloud() {
@@ -1421,6 +1398,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       currentWorkResultMonthKey,
       {
         ...staffWorkResultSheet,
+        publishedBaseCells: manualResults[currentWorkResultMonthKey]?.cells,
         publishedSchedule: schedule,
         publishedScheduleCellEdits: extractMonthScheduleCellEdits(
           scheduleCellEdits,
@@ -1435,15 +1413,16 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   }
 
   async function handleTogglePortalMonthApproval(nextApproved: boolean) {
-    setLocalPortalApprovedMonths((current) => ({
-      ...current,
-      [currentWorkResultMonthKey]: nextApproved
-    }));
-    if (!firebaseReady || !authUser) return;
+    if (!firebaseReady) {
+      setLocalPortalApprovedMonths(current => ({ ...current, [currentWorkResultMonthKey]: nextApproved }));
+      return;
+    }
+    if (!authUser) throw new Error("관리자로 로그인해 주세요.");
     await publishWorkResultMonthToCloud(
       currentWorkResultMonthKey,
       {
         ...staffWorkResultSheet,
+        publishedBaseCells: manualResults[currentWorkResultMonthKey]?.cells,
         publishedSchedule: schedule,
         publishedScheduleCellEdits: extractMonthScheduleCellEdits(
           scheduleCellEdits,
@@ -1464,84 +1443,29 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     });
   }
 
-  function handleApprovePortalRequest(
-    request: ScheduleChangeRequest,
-    approvedByName?: string
-  ) {
-    const decidedAt = new Date().toISOString();
-    const updatedReq: ScheduleChangeRequest = {
-      ...request,
-      status: "approved",
-      approvedByName: approvedByName || authUser?.displayName || "관리자",
-      decidedAt
+  async function decidePortalRequest(requestId: string, status: "approved" | "rejected", approvedByName?: string) {
+    const target = storedRequests.find(item => item.id === requestId);
+    if (!target || target.status !== "pending") throw new Error("이미 처리된 신청입니다.");
+    const updated: ScheduleChangeRequest = {
+      ...target, status, decidedAt: new Date().toISOString(),
+      approvedByName: status === "approved" ? approvedByName || authUser?.displayName || "관리자" : undefined
     };
-    setPortalRequests((current) =>
-      current.map((item) => (item.id === request.id ? updatedReq : item))
-    );
-    if (firebaseReady && authUser) {
-      void writePortalRequestToCloud(updatedReq);
+    if (firebaseReady && (target.createdByUid || target.createdByEmail)) {
+      if (!authUser) throw new Error("로그인 후 다시 시도해 주세요.");
+      // 게시본은 원본으로 유지하고 모든 기기에서 동일한 승인 이력을 겹쳐 반영한다.
+      await writePortalRequestToCloud(updated, "decide", schedule, staffWorkResultSheet, scheduleCellEdits);
+    } else if (status === "approved") {
+      checkDutyRequest(updated, schedule, portalRequests, scheduleCellEdits);
     }
+    setPortalRequests(current => current.map(item => item.id === requestId ? updated : item));
+  }
 
-    if (request.group === "staff") {
-      const existing = workResultByMonth[request.monthKey] ?? {
-        cells: {},
-        nightOverrides: {},
-        note: "",
-        finalized: false
-      };
-      const nextMonthEdits = applyApprovedStaffRequestToMonthEdits(
-        existing,
-        request,
-        request.monthKey === currentWorkResultMonthKey ? schedule : undefined,
-        scheduleCellEdits
-      );
-      setWorkResultByMonth((current) => ({
-        ...current,
-        [request.monthKey]: nextMonthEdits
-      }));
-      setAppliedPortalRequestIds((current) => ({ ...current, [request.id]: true }));
-
-      if (firebaseReady && authUser && request.monthKey === currentWorkResultMonthKey) {
-        const nextSheet = buildStaffWorkResultSheet({
-          schedule,
-          scheduleCellEdits,
-          nightStaffPositions: lists.nightStaffPositions,
-          weekendStaff: lists.weekendStaff,
-          monthEdits: nextMonthEdits,
-          prevCarryoverByMemberId,
-          profiles: mergedStaffLeaveProfiles
-        });
-        const existingCloud = publishedWorkResultMonths[currentWorkResultMonthKey];
-        void publishWorkResultMonthToCloud(
-          currentWorkResultMonthKey,
-          {
-            ...nextSheet,
-            publishedSchedule: schedule,
-            publishedScheduleCellEdits: extractMonthScheduleCellEdits(
-              scheduleCellEdits,
-              currentWorkResultMonthKey
-            ),
-            publishedScheduleSubtitle: scheduleSubtitle,
-            portalApproved: existingCloud?.portalApproved,
-            portalApprovedAt: existingCloud?.portalApprovedAt
-          },
-          authUser.email
-        );
-      }
-    }
+  function handleApprovePortalRequest(request: ScheduleChangeRequest, approvedByName?: string) {
+    return decidePortalRequest(request.id, "approved", approvedByName);
   }
 
   function handleRejectPortalRequest(requestId: string) {
-    const decidedAt = new Date().toISOString();
-    const target = portalRequests.find((item) => item.id === requestId);
-    setPortalRequests((current) =>
-      current.map((item) =>
-        item.id === requestId ? { ...item, status: "rejected", decidedAt } : item
-      )
-    );
-    if (firebaseReady && authUser && target) {
-      void writePortalRequestToCloud({ ...target, status: "rejected", decidedAt });
-    }
+    return decidePortalRequest(requestId, "rejected");
   }
 
   function moveMonth(direction: -1 | 1) {
@@ -1742,6 +1666,8 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
 
         {activeTab === "workResult" && (
           <WorkResultTab
+            key={currentWorkResultMonthKey}
+            canApprove={!firebaseReady || isAdminUser}
             schedule={schedule}
             sheet={staffWorkResultSheet}
             leaveRows={staffAnnualLeaveRows}
@@ -1987,7 +1913,17 @@ function ScheduleTab({
     setExcelExportError("");
     setExcelExportStatus("");
     try {
-      const result = await downloadScheduleExcel(schedule, scheduleSubtitle, scheduleCellEdits, {
+      const exportEdits = { ...scheduleCellEdits };
+      for (const day of schedule.days) {
+        for (const row of rows) {
+          const change = dailyOverlay[day.dateKey]?.dutyChangesByRowId[row.id];
+          if (!change) continue;
+          const key = `${day.dateKey}:${row.id}`;
+          const names = (scheduleCellEdits[key] ?? row.get(day)).split(/[\/,\n]/).map(n => n.trim());
+          exportEdits[key] = [...names.filter(n => n && !change.struckNames.includes(n)), ...change.addedNames].join("/");
+        }
+      }
+      const result = await downloadScheduleExcel(schedule, scheduleSubtitle, exportEdits, {
         forcePickNewFolder
       });
       if (result.cancelled) {

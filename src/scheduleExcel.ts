@@ -1,4 +1,3 @@
-import ExcelJS from "exceljs";
 import { buildScheduleWeeks, MonthSchedule, ScheduleDay } from "./domain/schedule";
 import { AutoSaveExcelResult, saveExcelToTargetFolder } from "./localFolderSave";
 
@@ -22,6 +21,7 @@ export async function buildScheduleExcel(
   subtitle: string,
   edits: Record<string, string>
 ) {
+  const { default: ExcelJS } = await import("exceljs");
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("약제팀 근무표", {
     views: [{ showGridLines: false }],

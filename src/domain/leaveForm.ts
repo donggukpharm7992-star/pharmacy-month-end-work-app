@@ -1,4 +1,5 @@
 import {
+  requestOrder,
   PortalRequestStatus,
   PortalRequestType,
   ScheduleChangeRequest
@@ -78,9 +79,8 @@ export function encodeLeaveReasonWithContact(
   const cleanReason = reason.replace(CONTACT_TAG_REGEX, "").trim();
   const cleanContact = (emergencyContact ?? "").trim();
   if (!cleanContact) return cleanReason.slice(0, 300);
-  const tag = `[연락처: ${cleanContact}]`;
-  const combined = cleanReason ? `${cleanReason} ${tag}` : tag;
-  return combined.slice(0, 300);
+  const tag = `[연락처: ${cleanContact.slice(0, 40)}]`;
+  return [cleanReason.slice(0, 299 - tag.length), tag].filter(Boolean).join(" ");
 }
 
 export function parseLeaveReasonAndContact(rawReason: string): {
@@ -158,20 +158,15 @@ export function buildLeaveApplicationForms(options: {
 }): LeaveApplicationForm[] {
   const { requests, leaveRows, monthKey, metadataByMemberId = {} } = options;
 
-  // 승인된 휴가 취소 요청 맵: `${requesterName}::${dateKey}` -> 최신 createdAt
-  const latestCancelByKey = new Map<string, string>();
+  const leaveKey = (r: ScheduleChangeRequest) =>
+    `${staffMemberId(r.staffRole ?? "D", r.requesterName.trim())}::${r.dateKey}`;
+  const latest = new Map<string, ScheduleChangeRequest>();
   for (const req of requests) {
-    if (
-      req.group === "staff" &&
-      req.requestType === "leave_cancel" &&
-      req.status === "approved"
-    ) {
-      const key = `${req.requesterName.trim()}::${req.dateKey}`;
-      const prev = latestCancelByKey.get(key);
-      if (!prev || req.createdAt > prev) {
-        latestCancelByKey.set(key, req.createdAt);
-      }
-    }
+    if (req.group !== "staff" || req.status !== "approved" ||
+        !(isLeaveFormRequestType(req.requestType) || req.requestType === "leave_cancel")) continue;
+    const key = leaveKey(req);
+    const prev = latest.get(key);
+    if (!prev || requestOrder(prev, req) < 0) latest.set(key, req);
   }
 
   const leaveRowById = new Map<string, StaffAnnualLeaveRow>();
@@ -211,8 +206,8 @@ export function buildLeaveApplicationForms(options: {
     const meta = metadataByMemberId[memberId] ?? {};
     const defaultProfile = DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES[memberId];
 
-    const cancelTime = latestCancelByKey.get(`${requesterName}::${req.dateKey}`);
-    const isCancelled = Boolean(cancelTime && cancelTime >= req.createdAt);
+    const active = latest.get(leaveKey(req));
+    const isCancelled = Boolean(active && requestOrder(req, active) < 0 && req.status !== "rejected");
     const isApproved = req.status === "approved" && !isCancelled;
 
     const requestTypeLabel = LEAVE_FORM_TYPE_SHORT_LABELS[req.requestType];
@@ -342,7 +337,7 @@ export function buildLeaveApplicationForms(options: {
       requestType: item.requestType,
       requestTypeLabel: item.requestTypeLabel,
       reason: displayReason,
-      emergencyContact: parsedContact || item.meta.emergencyContact?.trim() || "",
+      emergencyContact: req.emergencyContact || parsedContact || item.meta.emergencyContact?.trim() || "",
       submittedDateKey,
       status: req.status,
       isCancelled: item.isCancelled,

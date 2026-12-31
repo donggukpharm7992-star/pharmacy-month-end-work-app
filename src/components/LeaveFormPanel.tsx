@@ -29,7 +29,7 @@ type LeaveFormPanelProps = {
   isLoggedIn: boolean;
   hasMapping: boolean;
   requestsById?: Record<string, ScheduleChangeRequest>;
-  onApproveLeaveRequest?: (request: ScheduleChangeRequest) => void;
+  onApproveLeaveRequest?: (request: ScheduleChangeRequest) => Promise<void>;
 };
 
 export function LeaveFormPanel({
@@ -320,13 +320,16 @@ export function LeaveFormPanel({
                           <button
                             type="button"
                             className="wr-approve-btn"
-                            onClick={() => {
-                              const rawReq = requestsById[selectedForm.requestId];
-                              if (rawReq) {
-                                onApproveLeaveRequest(rawReq);
-                                setNotice(
-                                  `${selectedForm.requesterName}님의 휴가원을 승인하고 부서장 도장을 날인했습니다.`
-                                );
+                            disabled={savingBusy}
+                            onClick={async () => {
+                              setSavingBusy(true);
+                              try {
+                                await onApproveLeaveRequest(requestsById[selectedForm.requestId]);
+                                setNotice(`${selectedForm.requesterName}님의 휴가원을 승인했습니다.`);
+                              } catch (error) {
+                                setNotice(error instanceof Error ? error.message : "승인에 실패했습니다. 다시 시도해 주세요.");
+                              } finally {
+                                setSavingBusy(false);
                               }
                             }}
                           >

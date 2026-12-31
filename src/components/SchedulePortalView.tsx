@@ -16,7 +16,6 @@ import { useEffect, useMemo, useState } from "react";
 import { buildScheduleWeeks, MonthSchedule } from "../domain/schedule";
 import {
   buildLeaveApplicationForms,
-  encodeLeaveReasonWithContact,
   filterVisibleLeaveForms,
   isLeaveFormRequestType,
   parseLeaveReasonAndContact
@@ -66,9 +65,9 @@ type SchedulePortalViewProps = {
   dayStaffNames: string[];
   pharmacistNames: string[];
   requests: ScheduleChangeRequest[];
-  onSubmitRequest: (request: ScheduleChangeRequest) => void;
-  onApproveSwapRequest: (request: ScheduleChangeRequest, approverName: string) => void;
-  onRejectSwapRequest: (requestId: string) => void;
+  onSubmitRequest: (request: ScheduleChangeRequest) => Promise<ScheduleChangeRequest["status"] | "withdrawn">;
+  onApproveSwapRequest: (request: ScheduleChangeRequest, approverName: string) => Promise<void>;
+  onRejectSwapRequest: (requestId: string) => Promise<void>;
   onMoveMonth: (direction: -1 | 1) => void;
   visibleMonthKeys: string[];
   monthsLoading?: boolean;
@@ -134,13 +133,13 @@ export function SchedulePortalView({
   const [dateKey, setDateKey] = useState(defaultDate);
   const [requestType, setRequestType] = useState<PortalRequestType>("annual");
   const [reason, setReason] = useState("");
-  const [emergencyContact, setEmergencyContact] = useState(() => {
-    try {
-      return window.localStorage.getItem("pharmacy-portal-emergency-contact") ?? "";
-    } catch {
-      return "";
-    }
-  });
+  const [emergencyContact, setEmergencyContact] = useState("");
+  const [deciding, setDeciding] = useState(false);
+  useEffect(() => {
+    setEmergencyContact("");
+    setReason("");
+    setFeedback("");
+  }, [authUser?.uid]);
   const [feedback, setFeedback] = useState("");
   const [authError, setAuthError] = useState("");
   const [selectedBindMemberId, setSelectedBindMemberId] = useState("");
@@ -393,6 +392,29 @@ export function SchedulePortalView({
   const isBlockedWithoutReason =
     approvalEval.isLeaveType && approvalEval.isBlockedDay && reason.trim().length === 0;
 
+  const withdrawingDuty = requestType === "duty_cancel" && monthRequests.some(req =>
+    req.status === "pending" && req.requestType === "duty_assign" && req.dateKey === effectiveDateKey &&
+    req.group === effectiveGroup && req.requesterName === effectiveRequesterName.trim() &&
+    (req.staffRole ?? "D") === (effectiveGroup === "staff" ? effectiveStaffRole : "D"));
+
+  async function decideSwap(req: ScheduleChangeRequest, approve: boolean) {
+    if (deciding) return;
+    if (approve && !isWithinAutoApproveHours()) {
+      setFeedback("근무시간 외에는 관리자 승인이 필요합니다.");
+      return;
+    }
+    setDeciding(true);
+    try {
+      if (approve) await onApproveSwapRequest(req, myMapping?.memberName ?? authUser?.displayName ?? "");
+      else await onRejectSwapRequest(req.id);
+      setFeedback(`[${req.dateKey}] 당직 변경 신청을 ${approve ? "승인" : "거절"}했습니다.`);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "처리하지 못했습니다. 다시 시도해 주세요.");
+    } finally {
+      setDeciding(false);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (firebaseReady && !authUser) {
@@ -413,22 +435,10 @@ export function SchedulePortalView({
     }
 
     const nowIso = new Date().toISOString();
-    const isAutoApprove = approvalEval.decision === "auto_approve";
-    const isStaffLeaveForm =
-      effectiveGroup === "staff" && isLeaveFormRequestType(requestType);
-    const encodedReason = isStaffLeaveForm
-      ? encodeLeaveReasonWithContact(reason, emergencyContact)
-      : reason.trim();
-
-    if (isStaffLeaveForm && emergencyContact.trim()) {
-      try {
-        window.localStorage.setItem(
-          "pharmacy-portal-emergency-contact",
-          emergencyContact.trim()
-        );
-      } catch {
-        // ignore storage errors
-      }
+    const isStaffLeaveForm = effectiveGroup === "staff" && isLeaveFormRequestType(requestType);
+    if (needsSwapTarget && !swapNameChoices.includes(swapTargetName.trim())) {
+      setFeedback("목록에서 교대 대상자를 선택해 주세요.");
+      return;
     }
 
     const req: ScheduleChangeRequest = {
@@ -440,30 +450,25 @@ export function SchedulePortalView({
       swapTargetName: needsSwapTarget ? swapTargetName.trim() || undefined : undefined,
       dateKey: effectiveDateKey,
       requestType,
-      reason: encodedReason,
-      status: isAutoApprove ? "approved" : "pending",
-      autoApproved: isAutoApprove ? true : undefined,
-      createdAt: nowIso,
-      decidedAt: isAutoApprove ? nowIso : undefined
+      reason: reason.trim(),
+      emergencyContact: isStaffLeaveForm ? emergencyContact.trim() || undefined : undefined,
+      status: "pending",
+      createdAt: nowIso
     };
 
     setSubmittingRequest(true);
     try {
-      await Promise.resolve(onSubmitRequest(req));
+      const result = await onSubmitRequest(req);
       setReason("");
       setSwapTargetName("");
       setMobileRequestSheetOpen(false);
-      setFeedback(
-        isAutoApprove
-          ? isStaffLeaveForm
-            ? `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인되어 휴가원(부서장 도장 날인)과 근무 결과표에 반영되었습니다.`
-            : `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인되어 근무표 및 근무 결과표에 반영되었습니다.`
-          : isStaffLeaveForm
-            ? `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 휴가원이 작성되어 승인 요청으로 등록되었습니다.`
-            : `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인 요청으로 등록되었습니다.`
-      );
-    } catch {
-      setFeedback("신청 전송 중 오류가 발생했습니다. 로그인 상태를 확인 후 다시 시도해 주세요.");
+      setFeedback(result === "withdrawn"
+        ? `[${effectiveDateKey}] 승인 대기 중인 당직 입력 신청을 철회했습니다.`
+        : result === "approved"
+          ? `[${effectiveDateKey}] ${trimmedName}님의 ${PORTAL_REQUEST_TYPE_LABELS[requestType]} 신청이 승인되어 반영되었습니다.`
+          : `[${effectiveDateKey}] ${trimmedName}님의 ${PORTAL_REQUEST_TYPE_LABELS[requestType]} 신청이 승인 대기로 등록되었습니다.`);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "저장하지 못했습니다. 다시 시도해 주세요.");
     } finally {
       setSubmittingRequest(false);
     }
@@ -573,9 +578,10 @@ export function SchedulePortalView({
 
           {needsSwapTarget && (
             <label>
-              <span>교대 대상자 (선택)</span>
+              <span>교대 대상자</span>
               <input
                 type="text"
+                required
                 list="portal-swap-name-list"
                 value={swapTargetName}
                 placeholder="교대할 직원/약사 이름"
@@ -599,6 +605,7 @@ export function SchedulePortalView({
           </span>
           <input
             type="text"
+            maxLength={300}
             value={reason}
             placeholder={
               approvalEval.isLeaveType && approvalEval.isBlockedDay
@@ -614,6 +621,7 @@ export function SchedulePortalView({
             <span>긴급연락처 (휴가원 자동 기재 · 선택)</span>
             <input
               type="tel"
+              maxLength={40}
               value={emergencyContact}
               placeholder="예: 010-1234-5678"
               onChange={(e) => setEmergencyContact(e.currentTarget.value)}
@@ -621,6 +629,12 @@ export function SchedulePortalView({
           </label>
         )}
 
+        {requestType === "duty_cancel" && (
+          <div className="portal-policy-notice">
+            {withdrawingDuty ? "승인 대기 중인 당직 입력 신청을 즉시 철회합니다."
+              : "관리자가 취소를 승인하면 근무표와 근무 결과표에 반영됩니다."}
+          </div>
+        )}
         {approvalEval.isLeaveType && approvalEval.isBlockedDay && (
           <div className="portal-policy-notice blocked">{approvalEval.summary}</div>
         )}
@@ -641,7 +655,7 @@ export function SchedulePortalView({
               ? "상단에서 Google 로그인 후 신청 가능"
               : isBlockedWithoutReason
                 ? "휴가 금지일 — 사유 입력 후 신청 가능"
-                : "신청 등록"}
+                : withdrawingDuty ? "당직 신청 철회" : requestType === "duty_cancel" ? "당직 취소 신청" : "신청 등록"}
         </button>
       </form>
 
@@ -678,7 +692,7 @@ export function SchedulePortalView({
                   {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
                 </span>
                 {req.reason && (
-                  <small>{parseLeaveReasonAndContact(req.reason).reason || req.reason}</small>
+                  <small>{parseLeaveReasonAndContact(req.reason).reason}</small>
                 )}
               </div>
               <div className="portal-req-meta">
@@ -700,12 +714,8 @@ export function SchedulePortalView({
                     <button
                       type="button"
                       className="wr-approve-btn"
-                      onClick={() => {
-                        onApproveSwapRequest(req, myMapping.memberName);
-                        setFeedback(
-                          `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되었습니다.`
-                        );
-                      }}
+                      disabled={deciding}
+                      onClick={() => void decideSwap(req, true)}
                     >
                       <CheckCircle2 size={13} /> 당직 변경 승인
                     </button>
@@ -935,24 +945,13 @@ export function SchedulePortalView({
                   <button
                     type="button"
                     className="wr-approve-btn"
-                    disabled={!isWithinAutoApproveHours()}
+                    disabled={deciding || !isWithinAutoApproveHours()}
                     title={
                       isWithinAutoApproveHours()
                         ? "당직 변경 승인"
                         : "평일 08:00~17:00 외 시간대·휴일에는 관리자 승인 후 반영됩니다."
                     }
-                    onClick={() => {
-                      if (!isWithinAutoApproveHours()) {
-                        setFeedback(
-                          "주말·공휴일 제외 평일 08:00~17:00 외에는 관리자 승인 후 반영됩니다."
-                        );
-                        return;
-                      }
-                      onApproveSwapRequest(req, myMapping?.memberName ?? authUser?.displayName ?? "");
-                      setFeedback(
-                        `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되어 근무표와 결과표에 반영되었습니다.`
-                      );
-                    }}
+                    onClick={() => void decideSwap(req, true)}
                   >
                     <CheckCircle2 size={14} />{" "}
                     {isWithinAutoApproveHours() ? "당직 변경 승인" : "관리자 승인 대기"}
@@ -960,10 +959,8 @@ export function SchedulePortalView({
                   <button
                     type="button"
                     className="wr-reject-btn"
-                    onClick={() => {
-                      onRejectSwapRequest(req.id);
-                      setFeedback(`[${req.dateKey}] 당직 변경 요청을 거절했습니다.`);
-                    }}
+                    disabled={deciding}
+                    onClick={() => void decideSwap(req, false)}
                   >
                     거절
                   </button>

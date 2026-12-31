@@ -1,4 +1,3 @@
-import ExcelJS from "exceljs";
 import { MonthSchedule } from "./domain/schedule";
 import { ROLE_LABELS, StaffAnnualLeaveRow, StaffWorkResultSheet } from "./domain/workResult";
 import { getManagerStampBase64 } from "./stampAsset";
@@ -20,6 +19,7 @@ export async function buildStaffWorkResultWorkbook(
   options?: { workResultOnly?: boolean }
 ) {
   const workResultOnly = Boolean(options?.workResultOnly);
+  const { default: ExcelJS } = await import("exceljs");
   const workbook = new ExcelJS.Workbook();
   const thinEdge = { style: "thin" as const, color: { argb: "FF000000" } };
   const borderAll = { top: thinEdge, bottom: thinEdge, left: thinEdge, right: thinEdge };
@@ -308,16 +308,15 @@ export async function buildStaffWorkResultWorkbook(
   // 결재 확인 완료 시 하단 '약제팀' 결재란(AQ{footerStart+1}:AS{footerStart+3})에 투명 도장 삽입
   if (sheet.managerApproved) {
     const stampBase64 = await getManagerStampBase64();
-    if (stampBase64) {
-      const imageId = workbook.addImage({
-        base64: stampBase64,
-        extension: "png"
-      });
-      ws.addImage(imageId, {
-        tl: { col: 42.65, row: footerStart + 0.12 },
-        ext: { width: 52, height: 61 }
-      });
-    }
+    if (!stampBase64) throw new Error("부서장 도장을 불러오지 못해 결재본 생성을 중단했습니다.");
+    const imageId = workbook.addImage({
+      base64: stampBase64,
+      extension: "png"
+    });
+    ws.addImage(imageId, {
+      tl: { col: 42.65, row: footerStart + 0.12 },
+      ext: { width: 52, height: 61 }
+    });
   }
 
   // 인쇄 영역은 원본 양식과 동일하게 A1:AS{마지막행}

@@ -271,17 +271,6 @@ function renderLeaveFormPageToJpeg(
         targetW,
         targetH
       );
-    } else {
-      ctx.save();
-      ctx.strokeStyle = "#c62828";
-      ctx.fillStyle = "#c62828";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(boxCenterX, boxCenterY, 38, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.font = `800 22px ${fontFamily}`;
-      ctx.fillText("승인", boxCenterX, boxCenterY);
-      ctx.restore();
     }
   }
 
@@ -458,6 +447,9 @@ export async function buildLeaveFormsPdfBytes(
     return buildPdfFromJpegPages([]);
   }
   const stampImg = await loadImage(managerStampUrl);
+  if (!stampImg && forms.some(form => form.isApproved)) {
+    throw new Error("부서장 도장을 불러오지 못해 휴가원 생성을 중단했습니다.");
+  }
   const pages = forms.map((form) => renderLeaveFormPageToJpeg(form, stampImg));
   return buildPdfFromJpegPages(pages);
 }

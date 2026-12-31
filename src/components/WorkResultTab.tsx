@@ -20,7 +20,7 @@ import {
   Stamp,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { buildMilestoneAlertKey, usePersistentAlertPopup } from "../alertPolicy";
 import {
   buildLeaveApplicationForms,
@@ -61,6 +61,7 @@ import {
   StaffAnnualLeaveRow,
   StaffWorkResultSheet,
   normalizeAttendanceCode,
+  workResultApprovalContent,
   workResultCellKey
 } from "../domain/workResult";
 import { managerStampUrl } from "../stampAsset";
@@ -84,6 +85,7 @@ const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"];
 const UNIES_REPORT_EMAIL = "seun@unies.com";
 
 type WorkResultTabProps = {
+  canApprove: boolean;
   schedule: MonthSchedule;
   sheet: StaffWorkResultSheet;
   leaveRows: StaffAnnualLeaveRow[];
@@ -96,8 +98,8 @@ type WorkResultTabProps = {
   printTarget: WorkResultPrintTarget | null;
   onPrintWorkResult: (target: WorkResultPrintTarget) => void;
   portalRequests: ScheduleChangeRequest[];
-  onApproveRequest: (request: ScheduleChangeRequest) => void;
-  onRejectRequest: (requestId: string) => void;
+  onApproveRequest: (request: ScheduleChangeRequest) => Promise<void>;
+  onRejectRequest: (requestId: string) => Promise<void>;
   onImportRequest: (request: ScheduleChangeRequest) => void;
   pharmacistFinalized: boolean;
   onTogglePharmacistFinalized: (next: boolean) => void;
@@ -141,6 +143,7 @@ export function WorkResultTab({
   schedule,
   sheet,
   leaveRows,
+  canApprove,
   monthEdits,
   onUpdateMonthEdits,
   leaveProfiles,
@@ -169,16 +172,10 @@ export function WorkResultTab({
   const [savingFolder, setSavingFolder] = useState(false);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [approvingAndMailing, setApprovingAndMailing] = useState(false);
-  const [mailDispatchInfo, setMailDispatchInfo] = useState<{
+  const [dispatch, setMailDispatchInfo] = useState<{
+    approvedAt: string;
     sentDirectly: boolean;
-    sentAtLabel?: string;
     enableGmailApiUrl?: string;
-    errorDetail?: string;
-    mailtoUrl: string;
-    gmailUrl: string;
-    excelLabel: string;
-    leaveFilename: string;
-    leaveCount: number;
   } | null>(null);
   const [publishingCloud, setPublishingCloud] = useState(false);
   const [togglingApproval, setTogglingApproval] = useState(false);
@@ -259,7 +256,29 @@ export function WorkResultTab({
 
   const isFinalized = sheet.finalized;
   const isManagerApproved = Boolean(sheet.managerApproved);
-  const isReadOnly = isViewerMode || isFinalized;
+  const isReadOnly = isViewerMode || isFinalized || approvingAndMailing;
+  const content = workResultApprovalContent(sheet);
+  const latestContent = useRef(content);
+  useEffect(() => {
+    latestContent.current = content;
+    return () => { latestContent.current = ""; };
+  }, [content]);
+  const lastMail = monthEdits.mailHistory?.at(-1);
+  const mailDispatchInfo = isManagerApproved && dispatch?.approvedAt === sheet.managerApprovedAt ? dispatch : null;
+  const [deciding, setDeciding] = useState(false);
+  async function decideRequest(req: ScheduleChangeRequest, approve: boolean) {
+    if (deciding || isViewerMode) return;
+    setDeciding(true);
+    try {
+      if (approve) await onApproveRequest(req);
+      else await onRejectRequest(req.id);
+      setStatusMessage(`${req.requesterName}님의 ${req.dateKey} 신청을 ${approve ? "승인" : "반려"}했습니다.`);
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "저장에 실패했습니다. 다시 시도해 주세요.");
+    } finally {
+      setDeciding(false);
+    }
+  }
 
   const monthLeaveForms = useMemo(
     () =>
@@ -336,8 +355,12 @@ export function WorkResultTab({
   }
 
   function handleToggleFinalized(nextFinalized: boolean) {
-    if (isViewerMode) return;
-    onUpdateMonthEdits((current) => ({ ...current, finalized: nextFinalized }));
+    if (isViewerMode || approvingAndMailing) return;
+    if (!nextFinalized) setMailDispatchInfo(null);
+    onUpdateMonthEdits((current) => ({
+      ...current, finalized: nextFinalized,
+      ...(!nextFinalized && { managerApproved: false, managerApprovedAt: undefined, approvalContent: undefined })
+    }));
     setStatusMessage(
       nextFinalized
         ? "수정이 완료되었습니다. 아래 버튼으로 양식에 맞춰 인쇄하거나 폴더에 저장하세요."
@@ -427,8 +450,6 @@ export function WorkResultTab({
   function buildUniesMailContent(excelFilename: string, leaveFilename: string): {
     subject: string;
     body: string;
-    mailtoUrl: string;
-    gmailUrl: string;
   } {
     const subject = `[동국대일산병원 약제팀] ${sheet.year}년 ${sheet.month}월 위탁직원 근무 결과표 및 휴가원 송부`;
     const leaveSummaryLines =
@@ -453,29 +474,16 @@ export function WorkResultTab({
       "감사합니다."
     ].join("\n");
 
-    const encodedSubject = encodeURIComponent(subject);
-    const encodedBody = encodeURIComponent(body);
-    return {
-      subject,
-      body,
-      mailtoUrl: `mailto:${UNIES_REPORT_EMAIL}?subject=${encodedSubject}&body=${encodedBody}`,
-      gmailUrl: `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(UNIES_REPORT_EMAIL)}&su=${encodedSubject}&body=${encodedBody}`
-    };
+    return { subject, body };
   }
 
   async function handleApproveAndSendWorkResult() {
-    if (isViewerMode) return;
+    if (isViewerMode || !canApprove || approvingAndMailing) return;
     setApprovingAndMailing(true);
     setStatusMessage("");
     const nowIso = new Date().toISOString();
 
-    onUpdateMonthEdits((current) => ({
-      ...current,
-      finalized: true,
-      managerApproved: true,
-      managerApprovedAt: nowIso
-    }));
-
+    let prepared = false;
     const stampedSheet: StaffWorkResultSheet = {
       ...sheet,
       finalized: true,
@@ -489,7 +497,7 @@ export function WorkResultTab({
         ? buildCombinedLeaveFormsPdfFileName(sheet.year, sheet.month)
         : "";
 
-    const { subject, body, mailtoUrl, gmailUrl } = buildUniesMailContent(
+    const { subject, body } = buildUniesMailContent(
       excelFilename,
       leaveFilename
     );
@@ -522,8 +530,15 @@ export function WorkResultTab({
         });
       }
 
+      if (latestContent.current !== content) throw new Error("근무 내역이 변경되었습니다. 다시 확인해 주세요.");
+      prepared = true;
+      onUpdateMonthEdits(current => ({
+        ...current, finalized: true, managerApproved: true, managerApprovedAt: nowIso,
+        approvalContent: content
+      }));
+
       // 3. Gmail API로 파일 2개를 실제 첨부하여 seun@unies.com으로 자동 발송
-      await sendGmailWithAttachments({
+      const { messageId } = await sendGmailWithAttachments({
         to: UNIES_REPORT_EMAIL,
         subject,
         bodyText: body,
@@ -531,59 +546,40 @@ export function WorkResultTab({
         loginHintEmail: authUser?.email
       });
 
-      const sentAtLabel = new Date().toLocaleTimeString("ko-KR", {
-        hour: "2-digit",
-        minute: "2-digit"
-      });
-      setMailDispatchInfo({
-        sentDirectly: true,
-        sentAtLabel,
-        mailtoUrl,
-        gmailUrl,
-        excelLabel: excelFilename,
-        leaveFilename,
-        leaveCount: approvedLeaveForms.length
-      });
+      const sentAt = new Date().toISOString();
+      onUpdateMonthEdits(current => ({
+        ...current,
+        mailHistory: [...(current.mailHistory ?? []), {
+          messageId, sentAt, approvedAt: nowIso, excelLabel: excelFilename,
+          leaveFilename, leaveCount: approvedLeaveForms.length
+        }]
+      }));
+      setMailDispatchInfo(null);
       setStatusMessage(
         `근무 결과표 하단 '약제팀' 란에 도장을 날인하고, "${excelFilename}"${leaveFilename ? ` 및 "${leaveFilename}"` : ""} 파일을 자동 첨부하여 ${UNIES_REPORT_EMAIL}으로 발송 완료했습니다.`
       );
     } catch (err) {
-      if (err instanceof GmailApiDisabledError) {
-        setMailDispatchInfo({
-          sentDirectly: false,
-          enableGmailApiUrl: err.enableUrl,
-          errorDetail: err.message,
-          mailtoUrl,
-          gmailUrl,
-          excelLabel: excelFilename,
-          leaveFilename,
-          leaveCount: approvedLeaveForms.length
-        });
-        setStatusMessage(err.message);
-      } else {
-        const detail =
-          err instanceof Error ? err.message : "Gmail 자동 발송 중 오류가 발생했습니다.";
-        setMailDispatchInfo({
-          sentDirectly: false,
-          errorDetail: detail,
-          mailtoUrl,
-          gmailUrl,
-          excelLabel: excelFilename,
-          leaveFilename,
-          leaveCount: approvedLeaveForms.length
-        });
-        setStatusMessage(`결재 도장은 날인되었으나 자동 메일 발송에 실패했습니다: ${detail}`);
+      const detail = err instanceof Error ? err.message : "다시 시도해 주세요.";
+      if (!prepared) {
+        setStatusMessage(`결재본 생성에 실패하여 메일을 보내지 않았습니다. ${detail}`);
+        return;
       }
+      setMailDispatchInfo({
+        approvedAt: nowIso, sentDirectly: false,
+        enableGmailApiUrl: err instanceof GmailApiDisabledError ? err.enableUrl : undefined
+      });
+      setStatusMessage(`결재본은 생성되었으나 메일 발송에 실패했습니다. ${detail}`);
     } finally {
       setApprovingAndMailing(false);
     }
   }
 
   function handleClearManagerApproval() {
-    if (isViewerMode) return;
+    if (isViewerMode || !canApprove || approvingAndMailing) return;
     onUpdateMonthEdits((current) => ({
       ...current,
       managerApproved: false,
+      approvalContent: undefined,
       managerApprovedAt: undefined
     }));
     setMailDispatchInfo(null);
@@ -789,77 +785,6 @@ export function WorkResultTab({
               </p>
             )}
 
-            {mailDispatchInfo && (
-              <div className="wr-mail-dispatch-bar">
-                <div>
-                  <strong>
-                    <Mail size={14} />{" "}
-                    {mailDispatchInfo.sentDirectly
-                      ? `${UNIES_REPORT_EMAIL} 파일 첨부 자동 발송 완료 (${mailDispatchInfo.sentAtLabel ?? ""})`
-                      : `${UNIES_REPORT_EMAIL} 자동 발송 설정 확인 필요`}
-                  </strong>
-                  <span>
-                    첨부 파일: <code>{mailDispatchInfo.excelLabel}</code>
-                    {mailDispatchInfo.leaveCount > 0 && mailDispatchInfo.leaveFilename
-                      ? <> + <code>{mailDispatchInfo.leaveFilename}</code> (승인 휴가원 {mailDispatchInfo.leaveCount}건)</>
-                      : " (승인된 휴가원 없음)"}
-                  </span>
-                </div>
-                <div className="wr-mail-dispatch-actions">
-                  {mailDispatchInfo.enableGmailApiUrl && (
-                    <a
-                      href={mailDispatchInfo.enableGmailApiUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="wr-approve-stamp-btn"
-                    >
-                      <ExternalLink size={14} /> Gmail API 1회 활성화하기
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    className="quiet"
-                    onClick={() =>
-                      void downloadStaffWorkResultExcel(
-                        { ...sheet, managerApproved: true },
-                        leaveRows,
-                        schedule,
-                        {
-                          workResultOnly: true,
-                          customFilename: mailDispatchInfo.excelLabel
-                        }
-                      )
-                    }
-                  >
-                    <Download size={14} /> 결재본 엑셀 내려받기
-                  </button>
-                  {mailDispatchInfo.leaveCount > 0 && mailDispatchInfo.leaveFilename && (
-                    <button
-                      type="button"
-                      className="quiet"
-                      onClick={() =>
-                        void downloadLeaveFormsPdf(
-                          approvedLeaveForms,
-                          mailDispatchInfo.leaveFilename
-                        )
-                      }
-                    >
-                      <Download size={14} /> 휴가원 PDF 내려받기
-                    </button>
-                  )}
-                  {!mailDispatchInfo.sentDirectly && (
-                    <button
-                      type="button"
-                      className="wr-approve-btn"
-                      disabled={approvingAndMailing}
-                      onClick={() => void handleApproveAndSendWorkResult()}
-                    >
-                      <Mail size={14} /> 다시 자동 발송
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
           </section>
 
           <section className="panel wr-approval-panel no-print">
@@ -900,21 +825,16 @@ export function WorkResultTab({
                           <button
                             type="button"
                             className="wr-approve-btn"
-                            disabled={isViewerMode}
-                            onClick={() => {
-                              onApproveRequest(req);
-                              setStatusMessage(
-                                `${req.requesterName}님의 ${req.dateKey} 신청을 승인하여 약사 근무 결과표에 반영했습니다.`
-                              );
-                            }}
+                            disabled={isViewerMode || deciding}
+                            onClick={() => void decideRequest(req, true)}
                           >
                             <Check size={14} /> 승인 (즉시 반영)
                           </button>
                           <button
                             type="button"
                             className="quiet"
-                            disabled={isViewerMode}
-                            onClick={() => onRejectRequest(req.id)}
+                            disabled={isViewerMode || deciding}
+                            onClick={() => void decideRequest(req, false)}
                           >
                             <X size={14} /> 반려
                           </button>
@@ -1154,21 +1074,16 @@ export function WorkResultTab({
                           <button
                             type="button"
                             className="wr-approve-btn"
-                            disabled={isViewerMode}
-                            onClick={() => {
-                              onApproveRequest(req);
-                              setStatusMessage(
-                                `${req.requesterName}님의 ${req.dateKey} "${PORTAL_REQUEST_TYPE_LABELS[req.requestType]}" 신청을 승인하여 근무 결과표·연차 현황에 즉시 반영했습니다.`
-                              );
-                            }}
+                            disabled={isViewerMode || deciding}
+                            onClick={() => void decideRequest(req, true)}
                           >
                             <Check size={14} /> 승인 (결과표 반영)
                           </button>
                           <button
                             type="button"
                             className="quiet"
-                            disabled={isViewerMode}
-                            onClick={() => onRejectRequest(req.id)}
+                            disabled={isViewerMode || deciding}
+                            onClick={() => void decideRequest(req, false)}
                           >
                             <X size={14} /> 반려
                           </button>
@@ -1289,9 +1204,9 @@ export function WorkResultTab({
                 <button
                   type="button"
                   className="wr-approve-stamp-btn"
-                  disabled={isViewerMode || approvingAndMailing}
+                  disabled={isViewerMode || !canApprove || approvingAndMailing}
                   onClick={() => void handleApproveAndSendWorkResult()}
-                  title={`근무 결과표 하단 약제팀 란에 도장을 날인하고 휴가원 PDF와 함께 ${UNIES_REPORT_EMAIL}으로 자동 발송`}
+                  title={!canApprove ? "관리자로 로그인하면 결재할 수 있습니다." : `근무 결과표 하단 약제팀 란에 도장을 날인하고 휴가원 PDF와 함께 ${UNIES_REPORT_EMAIL}으로 자동 발송`}
                 >
                   <Stamp size={15} />{" "}
                   {approvingAndMailing
@@ -1300,13 +1215,12 @@ export function WorkResultTab({
                       ? "결재 재전송 (seun@unies.com)"
                       : "근무 결과표 결재 확인"}
                 </button>
-                {mailDispatchInfo?.sentDirectly && (
-                  <span
-                    className="wr-mail-sent-pill"
-                    title={`${mailDispatchInfo.excelLabel}${mailDispatchInfo.leaveFilename ? ` + ${mailDispatchInfo.leaveFilename}` : ""}`}
-                  >
-                    <CheckCircle2 size={14} /> 메일 발송 완료
-                    {mailDispatchInfo.sentAtLabel ? ` (${mailDispatchInfo.sentAtLabel})` : ""}
+                {lastMail && (
+                  <span className="wr-mail-sent-pill" title={lastMail.excelLabel}>
+                    <CheckCircle2 size={14} />
+                    {isManagerApproved && lastMail.approvedAt === sheet.managerApprovedAt
+                      ? "메일 발송 완료" : "이전 결재본 발송 · 재결재 필요"}
+                    {" "}({new Date(lastMail.sentAt).toLocaleString("ko-KR")})
                   </span>
                 )}
                 {mailDispatchInfo && !mailDispatchInfo.sentDirectly && mailDispatchInfo.enableGmailApiUrl && (
@@ -1323,13 +1237,13 @@ export function WorkResultTab({
                   <button
                     type="button"
                     className="wr-approve-btn"
-                    disabled={approvingAndMailing}
+                    disabled={isViewerMode || !canApprove || approvingAndMailing}
                     onClick={() => void handleApproveAndSendWorkResult()}
                   >
                     <Mail size={14} /> 다시 발송
                   </button>
                 )}
-                {isManagerApproved && !isViewerMode && (
+                {isManagerApproved && canApprove && !isViewerMode && (
                   <button
                     type="button"
                     className="quiet"
@@ -1395,9 +1309,10 @@ export function WorkResultTab({
                   <button
                     type="button"
                     className="quiet"
+                    disabled={!isManagerApproved || !canApprove || isViewerMode}
                     onClick={() =>
                       void downloadStaffWorkResultExcel(
-                        { ...sheet, managerApproved: true },
+                        sheet,
                         leaveRows,
                         schedule,
                         {
@@ -2076,7 +1991,7 @@ export function WorkResultTab({
               hasMapping={true}
               requestsById={requestsById}
               onApproveLeaveRequest={
-                isViewerMode ? undefined : (rawReq) => onApproveRequest(rawReq)
+                isViewerMode || !canApprove ? undefined : (rawReq) => onApproveRequest(rawReq)
               }
             />
           </div>

@@ -7,9 +7,11 @@ import {
 } from "./workConfirmation";
 import {
   AttendanceCode,
+  buildDefaultDayCodesForMember,
   calculateNightSettlement,
   DailyHeadcount,
   MonthWorkResultEdits,
+  normalizeAttendanceCode,
   StaffAnnualLeaveRow,
   StaffWorkResultSheet,
   StaffWorkRole,
@@ -26,6 +28,7 @@ export type PortalRequestType =
   | "half"
   | "leave_cancel"
   | "duty_assign"
+  | "duty_cancel"
   | "duty_swap"
   | "night_change"
   | "training"
@@ -45,6 +48,7 @@ export type ScheduleChangeRequest = {
   dateKey: string; // YYYY-MM-DD
   requestType: PortalRequestType;
   reason: string;
+  emergencyContact?: string;
   status: PortalRequestStatus;
   autoApproved?: boolean;
   approvedByName?: string;
@@ -59,6 +63,7 @@ export const PORTAL_REQUEST_TYPE_LABELS: Record<PortalRequestType, string> = {
   half: "반차 (반)",
   leave_cancel: "휴가 취소",
   duty_assign: "당직 입력 (HD)",
+  duty_cancel: "당직 취소",
   duty_swap: "당직 교대 (HD ↔ off)",
   night_change: "나이트 변경 (N)",
   training: "신입 교육 / 근무 (o)",
@@ -68,12 +73,13 @@ export const PORTAL_REQUEST_TYPE_LABELS: Record<PortalRequestType, string> = {
 };
 
 export function isWithinAutoApproveHours(now: Date = new Date()): boolean {
-  const day = now.getDay();
+  const korea = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  const day = korea.getUTCDay();
   if (day === 0 || day === 6) return false;
-  if (getHolidayName(toDateKey(now.getFullYear(), now.getMonth() + 1, now.getDate()))) {
+  if (getHolidayName(toDateKey(korea.getUTCFullYear(), korea.getUTCMonth() + 1, korea.getUTCDate()))) {
     return false;
   }
-  const minutes = now.getHours() * 60 + now.getMinutes();
+  const minutes = korea.getUTCHours() * 60 + korea.getUTCMinutes();
   return minutes >= 8 * 60 && minutes <= 17 * 60;
 }
 
@@ -85,6 +91,8 @@ export function requestTypeToAttendanceCode(type: PortalRequestType): Attendance
       return "반";
     case "leave_cancel":
       return "o";
+    case "duty_cancel":
+      return "off";
     case "duty_assign":
     case "duty_swap":
       return "HD";
@@ -137,11 +145,118 @@ export function parsePortalParams(
   return { isPortal };
 }
 
+function dutyRow(day: ScheduleDay, req: ScheduleChangeRequest): string {
+  if (req.requestType === "night_change") return req.group === "staff" ? "nightStaff" : "nightPharmacists";
+  return req.group === "pharmacist" ? "dayPharmacists" : day.weekday === 6 ? "morningStaff" : "lowerMorningStaff";
+}
+
+function isDuty(req: ScheduleChangeRequest): boolean {
+  return ["duty_assign", "duty_cancel", "duty_swap", "night_change"].includes(req.requestType);
+}
+
+export function requestOrder(a: ScheduleChangeRequest, b: ScheduleChangeRequest): number {
+  return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+}
+
+// 각 근무 칸의 교대 이력을 유지하여 취소 시 직전 담당자를 복원한다.
+function dutyState(day: ScheduleDay, row: string, requests: ScheduleChangeRequest[], edits?: Record<string, string>) {
+  const original = getOriginalNamesForRow(day, row, edits);
+  const slots = original.map(name => [name]);
+  if (row === "morningStaff" && slots.length === 1) slots.push([]);
+  const names = () => slots.map(slot => slot.at(-1) ?? "").filter(Boolean);
+  for (const req of requests) {
+    if (req.status !== "approved" || req.dateKey !== day.dateKey || !isDuty(req) || dutyRow(day, req) !== row) continue;
+    const name = req.requesterName.trim();
+    const other = req.swapTargetName?.trim();
+    const own = slots.find(slot => slot.at(-1) === name);
+    if (req.requestType === "duty_cancel") {
+      if (own) {
+        own.pop();
+        while (own.length && names().filter(n => n === own.at(-1)).length > 1) own.pop();
+      }
+    } else if (other) {
+      const target = slots.find(slot => slot.at(-1) === other);
+      if (own && !target) own.push(other);
+      else if (target && !own) target.push(name);
+    } else if (!own) {
+      const empty = slots.find(slot => !slot.length);
+      if (empty) empty.push(name);
+      else if (slots.length === 1) slots[0].push(name);
+      else if (slots.length === 0 || (row === "morningStaff" && slots.length < 2)) slots.push([name]);
+    }
+  }
+  const current = names();
+  return { original, current, struckNames: original.filter(n => !current.includes(n)), addedNames: current.filter(n => !original.includes(n)) };
+}
+
+export function checkDutyRequest(req: ScheduleChangeRequest, schedule: MonthSchedule, requests: ScheduleChangeRequest[], edits?: Record<string, string>) {
+  if (!isDuty(req)) return;
+  const day = schedule.days.find(d => d.dateKey === req.dateKey);
+  if (!day) throw new Error("해당 월의 근무표를 확인해 주세요.");
+  if (req.group === "staff" && req.staffRole && req.staffRole !== (req.requestType === "night_change" ? "N" : "D")) {
+    throw new Error("당직은 데이 근무자, 나이트 변경은 나이트 근무자만 신청할 수 있습니다.");
+  }
+  const row = dutyRow(day, req);
+  const history = requests.filter(r => r.id !== req.id).sort(requestOrder);
+  const before = dutyState(day, row, history, edits).current;
+  const name = req.requesterName.trim();
+  if (req.requestType === "duty_cancel") {
+    if (!before.includes(name)) throw new Error("해당 날짜에 취소할 당직이 없습니다.");
+    return;
+  }
+  if (req.requestType === "duty_swap" || req.requestType === "night_change") {
+    const other = req.swapTargetName?.trim();
+    if (!other || before.includes(name) === before.includes(other)) throw new Error("현재 근무자와 교대할 사람을 정확히 선택해 주세요.");
+  } else if (before.includes(name)) {
+    throw new Error("이미 해당 날짜에 당직으로 배정되어 있습니다.");
+  } else if (!dutyState(day, row, [...history, { ...req, status: "approved" }], edits).current.includes(name)) {
+    throw new Error("당직 인원이 모두 배정되어 있습니다. 당직 교대를 신청해 주세요.");
+  }
+}
+
+export function preparePortalSubmission(
+  req: ScheduleChangeRequest,
+  requests: ScheduleChangeRequest[],
+  schedule: MonthSchedule,
+  workResultSheet: StaffWorkResultSheet,
+  edits?: Record<string, string>,
+  now = new Date()
+): { request: ScheduleChangeRequest; withdraw?: string } {
+  const sameDay = requests.filter(r => r.group === req.group && r.dateKey === req.dateKey &&
+    r.requesterName.trim() === req.requesterName.trim() && (r.staffRole ?? "D") === (req.staffRole ?? "D"));
+  const pending = sameDay.filter(r => r.status === "pending");
+  const leaveTypes = ["annual", "half", "sick", "official", "leave_cancel"];
+  if (pending.some(r => r.requestType === req.requestType || (leaveTypes.includes(req.requestType) && leaveTypes.includes(r.requestType)))) {
+    throw new Error("해당 날짜에 같은 종류의 승인 대기 신청이 있습니다.");
+  }
+  if (req.requestType === "duty_cancel") {
+    const assignments = pending.filter(r => r.requestType === "duty_assign");
+    if (assignments.length > 1) throw new Error("대기 중인 당직 입력이 여러 건입니다. 관리자에게 확인해 주세요.");
+    if (assignments.length) return { request: req, withdraw: assignments[0].id };
+  }
+  checkDutyRequest(req, schedule, requests, edits);
+  const lastLeave = sameDay.filter(r => r.status === "approved" && leaveTypes.includes(r.requestType)).sort(requestOrder).at(-1);
+  if (req.requestType === "leave_cancel" && (!lastLeave || lastLeave.requestType === "leave_cancel")) {
+    throw new Error("해당 날짜에 취소할 휴가가 없습니다.");
+  }
+  if (leaveTypes.includes(req.requestType) && lastLeave?.requestType === req.requestType) {
+    throw new Error("이미 승인된 휴가입니다.");
+  }
+  const evaluation = evaluatePortalRequestApproval({ ...req, requests, schedule, workResultSheet, now });
+  if (evaluation.isLeaveType && evaluation.isBlockedDay && !req.reason.trim()) throw new Error(evaluation.summary);
+  const auto = evaluation.decision === "auto_approve";
+  return { request: {
+    ...req, status: auto ? "approved" : "pending", autoApproved: auto || undefined,
+    decidedAt: auto ? now.toISOString() : undefined
+  } };
+}
+
 export function applyApprovedStaffRequestToMonthEdits(
   current: MonthWorkResultEdits,
   request: ScheduleChangeRequest,
   schedule?: MonthSchedule,
-  scheduleCellEdits?: Record<string, string>
+  scheduleCellEdits?: Record<string, string>,
+  prior: ScheduleChangeRequest[] = []
 ): MonthWorkResultEdits {
   if (request.group !== "staff") return current;
   const day = Number(request.dateKey.split("-")[2]);
@@ -159,47 +274,28 @@ export function applyApprovedStaffRequestToMonthEdits(
   // 휴가 취소: 해당 날짜의 휴가 입력을 제거하여 원래 근무표(평일 o / 휴일 off / 나이트 N)로 복원
   if (request.requestType === "leave_cancel") {
     delete nextCells[workResultCellKey(requesterId, day)];
-  } else if (swapName && (request.requestType === "duty_swap" || request.requestType === "night_change")) {
-    const targetId = staffMemberId(role, swapName);
-    let requesterIsOriginal = false;
-    if (schedule) {
-      const dayObj = schedule.days.find((d) => d.dateKey === request.dateKey);
-      if (dayObj) {
-        const originalNames =
-          request.requestType === "night_change"
-            ? getOriginalNamesForRow(dayObj, "nightStaff", scheduleCellEdits)
-            : [
-                ...getOriginalNamesForRow(dayObj, "morningStaff", scheduleCellEdits),
-                ...getOriginalNamesForRow(dayObj, "lowerMorningStaff", scheduleCellEdits)
-              ];
-        if (originalNames.includes(reqName) && !originalNames.includes(swapName)) {
-          requesterIsOriginal = true;
+  } else if (isDuty(request)) {
+    const dayObj = schedule?.days.find(d => d.dateKey === request.dateKey);
+    const off = request.requestType === "night_change" ? "" : "off";
+    if (dayObj) {
+      const row = dutyRow(dayObj, request);
+      const before = dutyState(dayObj, row, prior, scheduleCellEdits).current;
+      const after = dutyState(dayObj, row, [...prior, request], scheduleCellEdits).current;
+      for (const name of new Set([...before, ...after])) {
+        if (before.includes(name) === after.includes(name)) continue;
+        const key = workResultCellKey(staffMemberId(role, name), day);
+        if (after.includes(name)) {
+          nextCells[key] = row === "nightStaff" ? "N" : "HD";
+        } else if (request.requestType === "duty_cancel" && !getOriginalNamesForRow(dayObj, row, scheduleCellEdits).includes(name)) {
+          nextCells[key] = dayObj.weekday === 0 || dayObj.weekday === 6 || dayObj.holiday ? "off" : "o";
+        } else {
+          nextCells[key] = off;
         }
       }
-    }
-
-    if (requesterIsOriginal) {
-      // 원래 배정자(reqName)가 대신할 사람(swapName)을 지정한 경우: reqName -> off/빈칸, swapName -> HD/N
-      nextCells[workResultCellKey(requesterId, day)] =
-        request.requestType === "duty_swap" ? "off" : "";
-      nextCells[workResultCellKey(targetId, day)] = code;
     } else {
-      // 대체 근무자(reqName)가 원래 배정자(swapName)와 교대 신청한 경우: reqName -> HD/N, swapName -> off/빈칸
       nextCells[workResultCellKey(requesterId, day)] = code;
-      nextCells[workResultCellKey(targetId, day)] =
-        request.requestType === "duty_swap" ? "off" : "";
+      if (swapName) nextCells[workResultCellKey(staffMemberId(role, swapName), day)] = off;
     }
-  } else if (request.requestType === "duty_assign" && schedule) {
-    // 교대 대상자 없이 단독 당직 칸(예: 일요일 1명)에 새 인원을 당직 입력한 경우 기존 배정자도 off로 정리
-    const dayObj = schedule.days.find((d) => d.dateKey === request.dateKey);
-    if (dayObj) {
-      const targetRow = dayObj.weekday === 6 ? "morningStaff" : "lowerMorningStaff";
-      const originalNames = getOriginalNamesForRow(dayObj, targetRow, scheduleCellEdits);
-      if (originalNames.length === 1 && originalNames[0] !== reqName) {
-        nextCells[workResultCellKey(staffMemberId(role, originalNames[0]), day)] = "off";
-      }
-    }
-    nextCells[workResultCellKey(requesterId, day)] = code;
   } else {
     nextCells[workResultCellKey(requesterId, day)] = code;
   }
@@ -212,25 +308,25 @@ export function applyApprovedStaffRequestToMonthEdits(
   if (request.swapTargetName?.trim()) {
     memoLineParts.push(`(교대: ${request.swapTargetName.trim()})`);
   }
-  if (request.reason.trim()) {
-    memoLineParts.push(`- ${request.reason.trim()}`);
-  }
+  const reason = request.reason.replace(/\[연락처:[^\]]*\]/g, "").trim();
+  if (reason) memoLineParts.push(`- ${reason}`);
   const memoLine = memoLineParts.join(" ");
 
-  const existingNote = (current.note ?? "").trim();
+  const existingNote = (current.note ?? "").replace(/ *\[연락처:[^\]\n]*\]/g, "").trim();
   const shouldAppendNote =
     request.requestType === "training" ||
     request.requestType === "official" ||
     request.requestType === "duty_swap" ||
     request.requestType === "leave_cancel" ||
-    Boolean(request.reason.trim());
+    request.requestType === "duty_cancel" ||
+    Boolean(reason);
 
   const nextNote =
     shouldAppendNote && !existingNote.includes(memoLine)
       ? existingNote
         ? `${existingNote}\n${memoLine}`
         : memoLine
-      : current.note ?? "";
+      : existingNote;
 
   return {
     ...current,
@@ -251,11 +347,30 @@ export function applyApprovedRequestsToMonthEdits(
 ): MonthWorkResultEdits {
   const approvedStaffReqs = requests
     .filter((r) => r.monthKey === monthKey && r.group === "staff" && r.status === "approved")
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    .sort(requestOrder);
 
   let edits = baseEdits;
+  const prior: ScheduleChangeRequest[] = [];
+  const beforeLeave = new Map<string, string | undefined>();
+  const beforeDuty = new Map<string, string | undefined>();
   for (const req of approvedStaffReqs) {
-    edits = applyApprovedStaffRequestToMonthEdits(edits, req, schedule, scheduleCellEdits);
+    const key = workResultCellKey(staffMemberId(req.staffRole ?? "D", req.requesterName.trim()), Number(req.dateKey.slice(-2)));
+    if (["annual", "half", "official", "sick"].includes(req.requestType) && !beforeLeave.has(key)) {
+      beforeLeave.set(key, edits.cells[key]);
+    }
+    if (req.requestType === "duty_assign") beforeDuty.set(key, edits.cells[key]);
+    edits = applyApprovedStaffRequestToMonthEdits(edits, req, schedule, scheduleCellEdits, prior);
+    if (req.requestType === "duty_cancel" && beforeDuty.has(key)) {
+      const old = beforeDuty.get(key);
+      if (old !== undefined && old !== "HD") edits.cells[key] = old;
+      beforeDuty.delete(key);
+    }
+    if (req.requestType === "leave_cancel") {
+      const old = beforeLeave.get(key);
+      if (old !== undefined && !["연", "반", "공", "병"].includes(old)) edits.cells[key] = old;
+      beforeLeave.delete(key);
+    }
+    prior.push(req);
   }
   return edits;
 }
@@ -279,6 +394,7 @@ export function applyApprovedRequestsToSheet(
       }
       // 이미 관리자가 게시한 시점(publishedAt) 이전에 승인 완료된 요청은 게시된 결과표에
       // 이미 반영되어 있으므로 재적용하지 않습니다 (기기별 로컬 근무표 차이로 인한 교대 반전 방지).
+      if (sheet.approvedRequestIds) return !sheet.approvedRequestIds.includes(r.id);
       if (publishedAt) {
         const effectiveAt = r.decidedAt || r.createdAt;
         if (effectiveAt && effectiveAt <= publishedAt) {
@@ -287,13 +403,21 @@ export function applyApprovedRequestsToSheet(
       }
       return true;
     })
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    .sort(requestOrder);
 
   if (approvedStaffReqs.length === 0) return sheet;
 
+  const affectedDates = new Set(approvedStaffReqs.map(req => req.dateKey));
   const syntheticEdits = applyApprovedRequestsToMonthEdits(
-    { cells: {}, nightOverrides: {}, note: sheet.note },
-    approvedStaffReqs,
+    {
+      cells: Object.fromEntries(requests
+        .filter(req => req.group === "staff" && req.status === "approved" && affectedDates.has(req.dateKey))
+        .map(req => workResultCellKey(staffMemberId(req.staffRole ?? "D", req.requesterName.trim()), Number(req.dateKey.slice(-2))))
+        .filter(key => sheet.publishedBaseCells?.[key] !== undefined)
+        .map(key => [key, normalizeAttendanceCode(sheet.publishedBaseCells?.[key])])),
+      nightOverrides: {}, note: sheet.note
+    },
+    requests.filter(req => affectedDates.has(req.dateKey)),
     monthKey,
     schedule,
     scheduleCellEdits
@@ -321,9 +445,7 @@ export function applyApprovedRequestsToSheet(
         return syntheticEdits.cells[key] as AttendanceCode;
       }
       if (cancelledKeys.has(key)) {
-        const dayObj = schedule.days[dayIdx];
-        const isOffDay = dayObj && (dayObj.weekday === 0 || dayObj.weekday === 6 || dayObj.holiday);
-        return row.member.role === "N" ? "" : isOffDay ? "off" : "o";
+        return buildDefaultDayCodesForMember(row.member, schedule, scheduleCellEdits ?? {})[dayIdx];
       }
       return code;
     });
@@ -377,6 +499,9 @@ export function applyApprovedRequestsToSheet(
 
   return {
     ...sheet,
+    finalized: false,
+    managerApproved: false,
+    managerApprovedAt: undefined,
     rows: nextRows,
     dailyHeadcounts,
     note: syntheticEdits.note ?? sheet.note
@@ -450,7 +575,7 @@ export function evaluatePortalRequestApproval(options: {
 
   const chronologicalReqs = requests
     .filter((req) => req.status === "approved" && req.group === group && req.dateKey === dateKey)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    .sort(requestOrder);
 
   for (const req of chronologicalReqs) {
     if (req.requestType === "annual") {
@@ -459,7 +584,7 @@ export function evaluatePortalRequestApproval(options: {
     } else if (req.requestType === "half") {
       halfNames.add(req.requesterName);
       annualNames.delete(req.requesterName);
-    } else if (req.requestType === "leave_cancel") {
+    } else if (["leave_cancel", "sick", "official"].includes(req.requestType)) {
       annualNames.delete(req.requesterName);
       halfNames.delete(req.requesterName);
     }
@@ -568,7 +693,7 @@ function getOriginalNamesForRow(
   const editKey = `${day.dateKey}:${rowId}`;
   if (scheduleCellEdits && Object.prototype.hasOwnProperty.call(scheduleCellEdits, editKey)) {
     return scheduleCellEdits[editKey]
-      .split("/")
+      .split(/[\/,\n]/)
       .map((s) => s.trim())
       .filter(Boolean);
   }
@@ -608,7 +733,7 @@ export function buildDailyPortalOverlay(
     const annualSet = new Set<string>();
     const halfSet = new Set<string>();
     const otherLeaveMap = new Map<string, { code: string; name: string }>();
-    const dutyChangeSets: Record<string, { struck: Set<string>; added: Set<string> }> = {};
+    const dutyRows = new Set<string>();
 
     for (const row of workResultSheet.rows) {
       const code = row.days[day.day - 1];
@@ -621,19 +746,17 @@ export function buildDailyPortalOverlay(
 
     const dayReqs = requests
       .filter((r) => r.monthKey === monthKey && r.dateKey === day.dateKey && r.status === "approved")
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-
-    const ensureDutySet = (rowId: string) => {
-      if (!dutyChangeSets[rowId]) {
-        dutyChangeSets[rowId] = { struck: new Set<string>(), added: new Set<string>() };
-      }
-      return dutyChangeSets[rowId];
-    };
+      .sort(requestOrder);
 
     for (const req of dayReqs) {
       const reqName = req.requesterName.trim();
-      const swapName = req.swapTargetName?.trim() ?? "";
 
+      if (["annual", "half", "sick", "official"].includes(req.requestType)) {
+        annualSet.delete(reqName);
+        halfSet.delete(reqName);
+        otherLeaveMap.delete(`병:${reqName}`);
+        otherLeaveMap.delete(`공:${reqName}`);
+      }
       if (req.requestType === "annual") {
         annualSet.add(reqName);
         halfSet.delete(reqName);
@@ -650,55 +773,15 @@ export function buildDailyPortalOverlay(
         otherLeaveMap.set(`병:${reqName}`, { code: "병", name: reqName });
       } else if (req.requestType === "official") {
         otherLeaveMap.set(`공:${reqName}`, { code: "공", name: reqName });
-      } else if (
-        req.requestType === "night_change" ||
-        req.requestType === "duty_assign" ||
-        req.requestType === "duty_swap"
-      ) {
-        let targetRow = "lowerMorningStaff";
-        if (req.requestType === "night_change") {
-          targetRow = req.group === "pharmacist" ? "nightPharmacists" : "nightStaff";
-        } else if (req.group === "pharmacist") {
-          targetRow = "dayPharmacists";
-        } else {
-          targetRow = day.weekday === 6 ? "morningStaff" : "lowerMorningStaff";
-        }
-
-        const originalNames = getOriginalNamesForRow(day, targetRow, scheduleCellEdits);
-        const bucket = ensureDutySet(targetRow);
-
-        if (swapName) {
-          if (originalNames.includes(reqName) && !originalNames.includes(swapName)) {
-            // 원래 배정자 본인이 교대 대상자를 지정해 신청한 경우 (예: 송현우 -> 김서훈)
-            bucket.struck.add(reqName);
-            bucket.added.add(swapName);
-          } else if (originalNames.includes(swapName) && !originalNames.includes(reqName)) {
-            // 대체 근무자가 원래 배정자를 지정해 신청한 경우 (예: 김서훈 -> 송현우)
-            bucket.struck.add(swapName);
-            bucket.added.add(reqName);
-          } else {
-            bucket.struck.add(swapName);
-            bucket.added.add(reqName);
-          }
-        } else {
-          // 교대 대상자 미지정 당직 입력/변경
-          if (originalNames.length === 1 && originalNames[0] !== reqName) {
-            bucket.struck.add(originalNames[0]);
-          }
-          if (!originalNames.includes(reqName)) {
-            bucket.added.add(reqName);
-          }
-        }
+      } else if (isDuty(req)) {
+        dutyRows.add(dutyRow(day, req));
       }
     }
 
     const dutyChangesByRowId: Record<string, DutyCellChange> = {};
-    for (const [rowId, sets] of Object.entries(dutyChangeSets)) {
-      const struckNames = Array.from(sets.struck);
-      const addedNames = Array.from(sets.added).filter((name) => !sets.struck.has(name));
-      if (struckNames.length > 0 || addedNames.length > 0) {
-        dutyChangesByRowId[rowId] = { struckNames, addedNames };
-      }
+    for (const rowId of dutyRows) {
+      const { struckNames, addedNames } = dutyState(day, rowId, dayReqs, scheduleCellEdits);
+      if (struckNames.length || addedNames.length) dutyChangesByRowId[rowId] = { struckNames, addedNames };
     }
 
     result[day.dateKey] = {
@@ -782,7 +865,7 @@ export function resolvePortalSchedule(options: {
   );
   const datesWithApprovedDayDutyReq = new Set(
     approvedStaffReqs
-      .filter((r) => r.requestType === "duty_swap" || r.requestType === "duty_assign")
+      .filter((r) => r.requestType === "duty_swap" || r.requestType === "duty_assign" || r.requestType === "duty_cancel")
       .map((r) => r.dateKey)
   );
   const datesWithApprovedNightReq = new Set(
@@ -814,7 +897,7 @@ export function resolvePortalSchedule(options: {
       // buildDailyPortalOverlay가 취소선/파란색 변경 인원을 반대로 표시하지 않도록 보정
       const daySwapReqs = approvedStaffReqs
         .filter((r) => r.dateKey === day.dateKey && r.requestType === "duty_swap" && r.swapTargetName?.trim())
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        .sort(requestOrder);
       const lastSwap = daySwapReqs.at(-1);
       if (lastSwap) {
         const reqName = lastSwap.requesterName.trim();
@@ -1050,6 +1133,7 @@ export function decodeRequestTransferCode(code: string): ScheduleChangeRequest |
       requesterName: parsed.requesterName,
       swapTargetName: parsed.swapTargetName,
       dateKey: parsed.dateKey,
+      emergencyContact: parsed.emergencyContact,
       requestType: parsed.requestType as PortalRequestType,
       reason: parsed.reason ?? "",
       status: "pending",

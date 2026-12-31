@@ -350,6 +350,25 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Serialize decisions for the same day without storing personnel data in the lock.
+    match /portalDayRevisions/{dateKey} {
+      allow get: if isAuthenticatedWithEmail();
+      allow create, update: if isAuthenticatedWithEmail() &&
+          dateKey.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
+          request.resource.data.keys().hasOnly(['updatedAt']) &&
+          request.resource.data.updatedAt == request.time;
+    }
+
+    match /portalContacts/{requestId} {
+      allow read: if isAdmin() || (isAuthenticatedWithEmail() && resource.data.uid == request.auth.uid);
+      allow create: if isAuthenticatedWithEmail() &&
+          request.resource.data.keys().hasOnly(['uid', 'contact']) &&
+          request.resource.data.uid == request.auth.uid &&
+          isNonEmptyString(request.resource.data.contact, 40) &&
+          getAfter(/databases/$(database)/documents/portalRequests/$(requestId)).data.createdByUid == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
     // 5. Employee & pharmacist schedule/swap requests
     match /portalRequests/{requestId} {
       allow read: if isAuthenticated();
@@ -420,7 +439,9 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (isAuthenticatedWithEmail() &&
+          resource.data.createdByUid == request.auth.uid &&
+          resource.data.status == 'pending' && resource.data.requestType == 'duty_assign');
     }
 
     // 6. Default deny all other paths

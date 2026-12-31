@@ -85,6 +85,12 @@ export default defineConfig({
   base: "./",
   build: {
     rollupOptions: {
+      // ExcelJS가 앱 본문을 다시 참조하지 않도록 공통 변환 코드만 분리한다.
+      output: {
+        manualChunks(id) {
+          if (id.includes("commonjsHelpers.js")) return "commonjs-helpers";
+        }
+      },
       input: {
         main: resolve(__dirname, "index.html"),
         portal: resolve(__dirname, "p/index.html")

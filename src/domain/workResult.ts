@@ -33,6 +33,15 @@ export type MonthWorkResultEdits = {
   finalized?: boolean;
   managerApproved?: boolean;
   managerApprovedAt?: string;
+  approvalContent?: string;
+  mailHistory?: {
+    messageId: string;
+    sentAt: string;
+    approvedAt: string;
+    excelLabel: string;
+    leaveFilename: string;
+    leaveCount: number;
+  }[];
 };
 
 export type WorkResultByMonth = Record<string, MonthWorkResultEdits>;
@@ -96,6 +105,8 @@ export type StaffWorkResultSheet = {
   finalized: boolean;
   managerApproved?: boolean;
   managerApprovedAt?: string;
+  approvedRequestIds?: string[];
+  publishedBaseCells?: Record<string, string>;
   publishedAt?: string;
   publishedSchedule?: MonthSchedule;
   publishedScheduleCellEdits?: Record<string, string>;
@@ -385,7 +396,14 @@ export function summarizeAttendanceCodes(
   return counts;
 }
 
+export function workResultApprovalContent(sheet: StaffWorkResultSheet): string {
+  return JSON.stringify([sheet.year, sheet.month, sheet.rows.map(row => [
+    row.member.id, row.days, row.nightSettlement
+  ]), sheet.note, sheet.approvedRequestIds ?? []]);
+}
+
 export function buildStaffWorkResultSheet(options: {
+  approvedRequestIds?: string[];
   schedule: MonthSchedule;
   scheduleCellEdits: Record<string, string>;
   nightStaffPositions: string[][];
@@ -482,7 +500,8 @@ export function buildStaffWorkResultSheet(options: {
     };
   });
 
-  return {
+  const sheet: StaffWorkResultSheet = {
+    approvedRequestIds: options.approvedRequestIds,
     year: schedule.year,
     month: schedule.month,
     daysCount,
@@ -493,6 +512,10 @@ export function buildStaffWorkResultSheet(options: {
     managerApproved: Boolean(monthEdits?.managerApproved),
     managerApprovedAt: monthEdits?.managerApprovedAt
   };
+  if (sheet.managerApproved && monthEdits?.approvalContent !== workResultApprovalContent(sheet)) {
+    return { ...sheet, finalized: false, managerApproved: false, managerApprovedAt: undefined };
+  }
+  return sheet;
 }
 
 /**
