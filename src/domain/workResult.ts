@@ -31,6 +31,8 @@ export type MonthWorkResultEdits = {
   nightOverrides: Record<string, NightSettlementOverride>;
   note?: string;
   finalized?: boolean;
+  managerApproved?: boolean;
+  managerApprovedAt?: string;
 };
 
 export type WorkResultByMonth = Record<string, MonthWorkResultEdits>;
@@ -92,6 +94,8 @@ export type StaffWorkResultSheet = {
   dailyHeadcounts: DailyHeadcount[];
   note: string;
   finalized: boolean;
+  managerApproved?: boolean;
+  managerApprovedAt?: string;
   publishedAt?: string;
   publishedSchedule?: MonthSchedule;
   publishedScheduleCellEdits?: Record<string, string>;
@@ -485,7 +489,9 @@ export function buildStaffWorkResultSheet(options: {
     rows,
     dailyHeadcounts,
     note: monthEdits?.note ?? "",
-    finalized: Boolean(monthEdits?.finalized)
+    finalized: Boolean(monthEdits?.finalized),
+    managerApproved: Boolean(monthEdits?.managerApproved),
+    managerApprovedAt: monthEdits?.managerApprovedAt
   };
 }
 

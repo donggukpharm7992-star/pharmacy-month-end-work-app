@@ -1,4 +1,4 @@
-export type AutoSaveTarget = "assignment" | "schedule";
+export type AutoSaveTarget = "assignment" | "schedule" | "leaveForm";
 
 type PermissionHandle = FileSystemDirectoryHandle & {
   queryPermission?: (desc?: { mode?: "read" | "readwrite" }) => Promise<PermissionState>;
@@ -32,6 +32,13 @@ export const AUTO_SAVE_FOLDER_CONFIG: Record<AutoSaveTarget, TargetFolderConfig>
     rootPathLabel: "H:\\조제실 총괄\\업무분장및근무표\\근무표\\자동화",
     handleKey: "schedule-root-folder",
     pickerId: "pharmacy-schedule-folder",
+    formatYearFolder: (year: number) => `${year}년`,
+    yearFolderRegex: /^\d{4}년$/
+  },
+  leaveForm: {
+    rootPathLabel: "H:\\조제실 총괄\\업무분장및근무표\\근무표\\자동화\\휴가원",
+    handleKey: "leave-form-root-folder",
+    pickerId: "pharmacy-leave-form-folder",
     formatYearFolder: (year: number) => `${year}년`,
     yearFolderRegex: /^\d{4}년$/
   }
@@ -266,6 +273,150 @@ export async function saveExcelToTargetFolder(
       rootHandle.name === yearFolderName
         ? rootHandle.name
         : `${rootHandle.name}\\${yearFolderName}`,
+    yearFolderName,
+    filename,
+    mode: "directory-picker"
+  };
+}
+
+function triggerHtmlDownload(htmlContent: string, filename: string): void {
+  const url = URL.createObjectURL(
+    new Blob([htmlContent], { type: "text/html;charset=utf-8" })
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * 휴가원(HTML)을 휴가원 폴더(H:\조제실 총괄\업무분장및근무표\근무표\자동화\휴가원\{YYYY}년\{M}월\)에 저장합니다.
+ * - 로컬 개발 서버 실행 시 자동으로 폴더 생성 및 저장
+ * - 일반 브라우저에서는 연결된 휴가원 폴더(File System Access API)에 저장하거나 파일 다운로드
+ */
+export async function saveLeaveFormHtmlToFolder(options: {
+  year: number;
+  month: number;
+  filename: string;
+  htmlContent: string;
+  forcePickNewFolder?: boolean;
+  silentOnlyLocal?: boolean;
+}): Promise<AutoSaveExcelResult> {
+  const {
+    year,
+    month,
+    filename,
+    htmlContent,
+    forcePickNewFolder = false,
+    silentOnlyLocal = false
+  } = options;
+  const config = AUTO_SAVE_FOLDER_CONFIG.leaveForm;
+  const yearFolderName = config.formatYearFolder(year);
+  const monthSubFolder = `${month}월`;
+  const bytes = new TextEncoder().encode(htmlContent);
+
+  if (!forcePickNewFolder && isLocalDevHost()) {
+    try {
+      const response = await fetch("/api/local-save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: "leaveForm",
+          year,
+          subFolder: monthSubFolder,
+          filename,
+          base64: uint8ArrayToBase64(bytes)
+        })
+      });
+      if (response.ok) {
+        const result = (await response.json()) as {
+          ok?: boolean;
+          folderLabel?: string;
+          yearFolderName?: string;
+        };
+        if (result.ok) {
+          return {
+            savedToFolder: true,
+            folderLabel:
+              result.folderLabel ?? `${config.rootPathLabel}\\${yearFolderName}\\${monthSubFolder}`,
+            yearFolderName: result.yearFolderName ?? yearFolderName,
+            filename,
+            mode: "local-api"
+          };
+        }
+      }
+    } catch {
+      // fallback below
+    }
+  }
+
+  if (silentOnlyLocal) {
+    return {
+      savedToFolder: false,
+      yearFolderName,
+      filename,
+      mode: "cancelled"
+    };
+  }
+
+  const picker = (window as DirectoryPickerWindow).showDirectoryPicker;
+  if (typeof picker !== "function") {
+    triggerHtmlDownload(htmlContent, filename);
+    return {
+      savedToFolder: false,
+      yearFolderName,
+      filename,
+      mode: "browser-download"
+    };
+  }
+
+  let rootHandle = forcePickNewFolder ? null : await loadSavedDirectoryHandle("leaveForm");
+  if (
+    rootHandle &&
+    config.yearFolderRegex.test(rootHandle.name) &&
+    rootHandle.name !== yearFolderName
+  ) {
+    rootHandle = null;
+  }
+  if (rootHandle) {
+    const allowed = await ensureWritePermission(rootHandle);
+    if (!allowed) rootHandle = null;
+  }
+
+  if (!rootHandle) {
+    try {
+      rootHandle = await picker({ mode: "readwrite", id: config.pickerId });
+      await persistDirectoryHandle("leaveForm", rootHandle);
+    } catch (err) {
+      if ((err as DOMException)?.name === "AbortError") {
+        return {
+          savedToFolder: false,
+          cancelled: true,
+          yearFolderName,
+          filename,
+          mode: "cancelled"
+        };
+      }
+      throw err;
+    }
+  }
+
+  const yearDir =
+    rootHandle.name === yearFolderName
+      ? rootHandle
+      : await rootHandle.getDirectoryHandle(yearFolderName, { create: true });
+  const monthDir = await yearDir.getDirectoryHandle(monthSubFolder, { create: true });
+  const fileHandle = await monthDir.getFileHandle(filename, { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(bytes as unknown as BufferSource);
+  await writable.close();
+
+  return {
+    savedToFolder: true,
+    folderLabel: `${rootHandle.name}\\${yearFolderName}\\${monthSubFolder}`,
     yearFolderName,
     filename,
     mode: "directory-picker"

@@ -11,6 +11,10 @@ const LOCAL_SAVE_ROOTS = {
   schedule: {
     root: "H:\\조제실 총괄\\업무분장및근무표\\근무표\\자동화",
     formatYearFolder: (year: number) => `${year}년`
+  },
+  leaveForm: {
+    root: "H:\\조제실 총괄\\업무분장및근무표\\근무표\\자동화\\휴가원",
+    formatYearFolder: (year: number) => `${year}년`
   }
 } as const;
 
@@ -28,14 +32,16 @@ function localAutoSavePlugin(): Plugin {
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           try {
             const body = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as {
-              target?: "assignment" | "schedule";
+              target?: "assignment" | "schedule" | "leaveForm";
               year?: number;
+              subFolder?: string;
               filename?: string;
               base64?: string;
             };
             const target = body.target;
             const year = Number(body.year);
             const filename = body.filename ? path.basename(body.filename) : "";
+            const subFolder = body.subFolder ? path.basename(body.subFolder) : "";
             if (!target || !(target in LOCAL_SAVE_ROOTS) || !Number.isInteger(year) || year < 2000 || year > 2100 || !filename || !body.base64) {
               res.statusCode = 400;
               res.end(JSON.stringify({ ok: false, error: "Invalid save payload" }));
@@ -49,7 +55,9 @@ function localAutoSavePlugin(): Plugin {
               return;
             }
             const yearFolderName = config.formatYearFolder(year);
-            const targetDir = path.join(rootDir, yearFolderName);
+            const targetDir = subFolder
+              ? path.join(rootDir, yearFolderName, subFolder)
+              : path.join(rootDir, yearFolderName);
             fs.mkdirSync(targetDir, { recursive: true });
             const fullPath = path.join(targetDir, filename);
             fs.writeFileSync(fullPath, Buffer.from(body.base64, "base64"));

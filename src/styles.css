@@ -4135,7 +4135,7 @@ button:disabled {
     flex: 1 1 auto;
     min-width: 0;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .portal-view-tab-btn {
@@ -4279,5 +4279,474 @@ button:disabled {
 
   .portal-self-stat-grid.night {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+
+/* =========================================================
+   근무 결과표 결재 확인 도장 및 메일 전송 바
+   ========================================================= */
+.wr-approve-stamp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 15px;
+  border-radius: 10px;
+  border: 1.5px solid #b91c1c;
+  background: #c62828;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.wr-approve-stamp-btn:hover:not(:disabled) {
+  background: #a51c1c;
+}
+
+.wr-approve-stamp-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.wr-sign-box-pharmacy {
+  position: relative;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.wr-sign-stamp {
+  width: 50px;
+  height: 58px;
+  object-fit: contain;
+  display: inline-block;
+  vertical-align: middle;
+  pointer-events: none;
+}
+
+.wr-mail-dispatch-bar {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1.5px solid #1e7d53;
+  background: #f1fbf6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wr-mail-dispatch-bar > div:first-child {
+  display: grid;
+  gap: 4px;
+}
+
+.wr-mail-dispatch-bar strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: #145a3a;
+}
+
+.wr-mail-dispatch-bar span {
+  font-size: 12.5px;
+  color: #334155;
+}
+
+.wr-mail-dispatch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* =========================================================
+   휴가원 탭 & (주) 유니에스 휴가신청서 양식
+   ========================================================= */
+.leave-form-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.leave-form-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.leave-form-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.leave-form-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.leave-form-filters select {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 13px;
+}
+
+.leave-form-workspace {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.leave-form-list {
+  display: grid;
+  gap: 8px;
+  max-height: 760px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.leave-form-list-item {
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid #d5e0e8;
+  background: #ffffff;
+  cursor: pointer;
+  display: grid;
+  gap: 6px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.leave-form-list-item:hover {
+  border-color: #d96b1f;
+  background: #fffaf5;
+}
+
+.leave-form-list-item.active {
+  border: 2px solid #d96b1f;
+  background: #fff7ef;
+}
+
+.leave-form-list-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.leave-form-list-top strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.leave-form-list-meta {
+  display: grid;
+  gap: 2px;
+  font-size: 12.5px;
+  color: #475569;
+}
+
+.leave-form-list-meta small {
+  font-size: 11.5px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leave-form-preview-wrap {
+  display: grid;
+  gap: 12px;
+}
+
+.leave-form-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #d5e0e8;
+  background: #f8fafc;
+}
+
+.leave-form-file-badge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #1e293b;
+}
+
+.leave-stamp-done-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.leave-form-action-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* (주) 유니에스 휴가신청서 A4 양식 */
+.leave-doc-sheet {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  background: #ffffff;
+  border: 1.5px solid #222222;
+  color: #111111;
+  font-family: "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", sans-serif;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+}
+
+.leave-doc-top {
+  display: grid;
+  grid-template-columns: 1fr 228px;
+  border-bottom: 1.2px solid #222222;
+  min-height: 106px;
+}
+
+.leave-doc-title-area {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.leave-doc-title {
+  font-size: 29px;
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  padding: 0 0 5px 0.32em;
+  border-bottom: 2.5px solid #222222;
+}
+
+.leave-doc-approval {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  border-left: 1.2px solid #222222;
+}
+
+.leave-doc-approval th,
+.leave-doc-approval td {
+  border: 1px solid #222222;
+  border-top: none;
+  border-right: none;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.leave-doc-approval tr:last-child td {
+  border-bottom: none;
+}
+
+.leave-doc-approval-side {
+  width: 30px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 2.3;
+  border-left: none !important;
+}
+
+.leave-doc-approval-head {
+  height: 34px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.leave-doc-approval-box {
+  height: 72px;
+  width: 98px;
+  position: relative;
+}
+
+.leave-doc-stamp {
+  width: 54px;
+  height: 64px;
+  object-fit: contain;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.leave-doc-stamp-pending {
+  font-size: 11.5px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.leave-doc-info {
+  padding: 24px 26px 18px;
+  font-size: 14.5px;
+  line-height: 2.15;
+}
+
+.leave-doc-info-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.leave-doc-pair {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 220px;
+}
+
+.leave-doc-label {
+  display: inline-block;
+  min-width: 68px;
+  font-weight: 600;
+}
+
+.leave-doc-leave-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 26px;
+  margin-top: 2px;
+}
+
+.leave-doc-leave-summary span {
+  font-weight: 600;
+}
+
+.leave-doc-num {
+  display: inline-block;
+  min-width: 30px;
+  text-align: center;
+}
+
+.leave-doc-statement {
+  padding: 20px 28px 28px;
+  font-size: 15px;
+  line-height: 1.85;
+  text-indent: 2.4em;
+}
+
+.leave-doc-detail-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 1.2px solid #222222;
+  border-bottom: 1.2px solid #222222;
+}
+
+.leave-doc-detail-table th,
+.leave-doc-detail-table td {
+  border-bottom: 1px solid #222222;
+  padding: 13px 16px;
+  font-size: 14.5px;
+}
+
+.leave-doc-detail-table tr:last-child th,
+.leave-doc-detail-table tr:last-child td {
+  border-bottom: none;
+}
+
+.leave-doc-detail-table th {
+  width: 112px;
+  border-right: 1px solid #222222;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.2em;
+}
+
+.leave-doc-detail-table th.tight {
+  letter-spacing: 0.04em;
+}
+
+.leave-doc-footer {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 38px 40px 44px;
+  gap: 44px;
+}
+
+.leave-doc-submit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 22px;
+  font-size: 15px;
+}
+
+.leave-doc-submit-date {
+  padding-right: 18px;
+  letter-spacing: 0.1em;
+}
+
+.leave-doc-submit-person {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding-right: 18px;
+}
+
+.leave-doc-submit-name {
+  min-width: 96px;
+  text-align: center;
+  font-size: 16px;
+}
+
+.leave-doc-company {
+  text-align: center;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+@media (max-width: 959px) {
+  .leave-form-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .leave-form-list {
+    max-height: 260px;
+  }
+
+  .leave-doc-top {
+    grid-template-columns: 1fr 186px;
+  }
+
+  .leave-doc-title {
+    font-size: 22px;
+  }
+
+  .leave-doc-company {
+    font-size: 19px;
   }
 }

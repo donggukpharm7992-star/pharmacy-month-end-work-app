@@ -15,6 +15,13 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { buildScheduleWeeks, MonthSchedule } from "../domain/schedule";
 import {
+  buildLeaveApplicationForms,
+  encodeLeaveReasonWithContact,
+  filterVisibleLeaveForms,
+  isLeaveFormRequestType,
+  parseLeaveReasonAndContact
+} from "../domain/leaveForm";
+import {
   buildDailyPortalOverlay,
   encodeRequestTransferCode,
   evaluatePortalRequestApproval,
@@ -45,8 +52,9 @@ import {
 } from "../domain/workResult";
 import { AuthUserSummary } from "../firebaseSync";
 import { scheduleDutyRows } from "../scheduleExcel";
+import { LeaveFormPanel } from "./LeaveFormPanel";
 
-type PortalViewTab = "schedule" | "workResult" | "annualLeave";
+type PortalViewTab = "schedule" | "workResult" | "annualLeave" | "leaveForms";
 
 type SchedulePortalViewProps = {
   schedule: MonthSchedule;
@@ -126,6 +134,13 @@ export function SchedulePortalView({
   const [dateKey, setDateKey] = useState(defaultDate);
   const [requestType, setRequestType] = useState<PortalRequestType>("annual");
   const [reason, setReason] = useState("");
+  const [emergencyContact, setEmergencyContact] = useState(() => {
+    try {
+      return window.localStorage.getItem("pharmacy-portal-emergency-contact") ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [feedback, setFeedback] = useState("");
   const [authError, setAuthError] = useState("");
   const [selectedBindMemberId, setSelectedBindMemberId] = useState("");
@@ -195,6 +210,44 @@ export function SchedulePortalView({
       }),
     [isAdmin, leaveRows, myMapping?.memberId]
   );
+
+  const monthLeaveForms = useMemo(
+    () =>
+      buildLeaveApplicationForms({
+        requests,
+        leaveRows,
+        monthKey
+      }),
+    [leaveRows, monthKey, requests]
+  );
+
+  const visibleLeaveForms = useMemo(
+    () =>
+      filterVisibleLeaveForms({
+        forms: monthLeaveForms,
+        isAdmin,
+        firebaseReady,
+        authUserEmail: authUser?.email,
+        authUserUid: authUser?.uid,
+        mappedMemberId: myMapping?.memberId,
+        mappedMemberName: myMapping?.memberName
+      }),
+    [
+      authUser?.email,
+      authUser?.uid,
+      firebaseReady,
+      isAdmin,
+      monthLeaveForms,
+      myMapping?.memberId,
+      myMapping?.memberName
+    ]
+  );
+
+  const requestsById = useMemo(() => {
+    const map: Record<string, ScheduleChangeRequest> = {};
+    for (const r of requests) map[r.id] = r;
+    return map;
+  }, [requests]);
 
   const visibleWeeks = useMemo(
     () =>
@@ -361,6 +414,22 @@ export function SchedulePortalView({
 
     const nowIso = new Date().toISOString();
     const isAutoApprove = approvalEval.decision === "auto_approve";
+    const isStaffLeaveForm =
+      effectiveGroup === "staff" && isLeaveFormRequestType(requestType);
+    const encodedReason = isStaffLeaveForm
+      ? encodeLeaveReasonWithContact(reason, emergencyContact)
+      : reason.trim();
+
+    if (isStaffLeaveForm && emergencyContact.trim()) {
+      try {
+        window.localStorage.setItem(
+          "pharmacy-portal-emergency-contact",
+          emergencyContact.trim()
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
 
     const req: ScheduleChangeRequest = {
       id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -371,7 +440,7 @@ export function SchedulePortalView({
       swapTargetName: needsSwapTarget ? swapTargetName.trim() || undefined : undefined,
       dateKey: effectiveDateKey,
       requestType,
-      reason: reason.trim(),
+      reason: encodedReason,
       status: isAutoApprove ? "approved" : "pending",
       autoApproved: isAutoApprove ? true : undefined,
       createdAt: nowIso,
@@ -386,8 +455,12 @@ export function SchedulePortalView({
       setMobileRequestSheetOpen(false);
       setFeedback(
         isAutoApprove
-          ? `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인되어 근무표 및 근무 결과표에 반영되었습니다.`
-          : `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인 요청으로 등록되었습니다.`
+          ? isStaffLeaveForm
+            ? `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인되어 휴가원(부서장 도장 날인)과 근무 결과표에 반영되었습니다.`
+            : `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인되어 근무표 및 근무 결과표에 반영되었습니다.`
+          : isStaffLeaveForm
+            ? `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 휴가원이 작성되어 승인 요청으로 등록되었습니다.`
+            : `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인 요청으로 등록되었습니다.`
       );
     } catch {
       setFeedback("신청 전송 중 오류가 발생했습니다. 로그인 상태를 확인 후 다시 시도해 주세요.");
@@ -536,6 +609,18 @@ export function SchedulePortalView({
           />
         </label>
 
+        {effectiveGroup === "staff" && isLeaveFormRequestType(requestType) && (
+          <label>
+            <span>긴급연락처 (휴가원 자동 기재 · 선택)</span>
+            <input
+              type="tel"
+              value={emergencyContact}
+              placeholder="예: 010-1234-5678"
+              onChange={(e) => setEmergencyContact(e.currentTarget.value)}
+            />
+          </label>
+        )}
+
         {approvalEval.isLeaveType && approvalEval.isBlockedDay && (
           <div className="portal-policy-notice blocked">{approvalEval.summary}</div>
         )}
@@ -592,7 +677,9 @@ export function SchedulePortalView({
                   {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
                   {req.swapTargetName ? ` (교대: ${req.swapTargetName})` : ""}
                 </span>
-                {req.reason && <small>{req.reason}</small>}
+                {req.reason && (
+                  <small>{parseLeaveReasonAndContact(req.reason).reason || req.reason}</small>
+                )}
               </div>
               <div className="portal-req-meta">
                 <span className={`portal-status-pill ${req.status}`}>
@@ -915,6 +1002,16 @@ export function SchedulePortalView({
             onClick={() => setActivePortalTab("annualLeave")}
           >
             연차 현황
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePortalTab === "leaveForms"}
+            className={`portal-view-tab-btn ${activePortalTab === "leaveForms" ? "active" : ""}`}
+            onClick={() => setActivePortalTab("leaveForms")}
+          >
+            휴가원
+            {visibleLeaveForms.length > 0 ? ` (${visibleLeaveForms.length})` : ""}
           </button>
         </div>
 
@@ -1473,6 +1570,26 @@ export function SchedulePortalView({
         </div>
         )}
       </section>
+      )}
+
+      {/* 휴가원 탭 */}
+      {activePortalTab === "leaveForms" && (
+        <LeaveFormPanel
+          year={workResultSheet.year}
+          month={workResultSheet.month}
+          forms={visibleLeaveForms}
+          isAdmin={isAdmin}
+          firebaseReady={firebaseReady}
+          isLoggedIn={Boolean(authUser)}
+          hasMapping={Boolean(myMapping)}
+          requestsById={requestsById}
+          onApproveLeaveRequest={
+            isAdmin
+              ? (rawReq) =>
+                  onApproveSwapRequest(rawReq, authUser?.displayName ?? "관리자")
+              : undefined
+          }
+        />
       )}
 
       {/* 모바일 전용 하단 플로팅 신청 버튼 */}

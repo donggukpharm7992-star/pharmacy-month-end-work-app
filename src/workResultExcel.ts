@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { MonthSchedule } from "./domain/schedule";
 import { ROLE_LABELS, StaffAnnualLeaveRow, StaffWorkResultSheet } from "./domain/workResult";
+import { getManagerStampBase64 } from "./stampAsset";
 
 const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -287,6 +288,21 @@ export async function buildStaffWorkResultWorkbook(
         wrapText: true
       };
       cell.border = borderAll;
+    }
+  }
+
+  // 결재 확인 완료 시 하단 '약제팀' 결재란(AQ{footerStart+1}:AS{footerStart+3})에 투명 도장 삽입
+  if (sheet.managerApproved) {
+    const stampBase64 = await getManagerStampBase64();
+    if (stampBase64) {
+      const imageId = workbook.addImage({
+        base64: stampBase64,
+        extension: "png"
+      });
+      ws.addImage(imageId, {
+        tl: { col: 42.65, row: footerStart + 0.12 },
+        ext: { width: 52, height: 61 }
+      });
     }
   }
 

@@ -14,12 +14,19 @@ import {
   Link2,
   LogIn,
   LogOut,
+  Mail,
   Printer,
   RotateCcw,
+  Stamp,
   X
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { buildMilestoneAlertKey, usePersistentAlertPopup } from "../alertPolicy";
+import {
+  buildLeaveApplicationForms,
+  buildStandaloneLeaveFormHtml,
+  formatLeaveDaysCount
+} from "../domain/leaveForm";
 import { MonthSchedule } from "../domain/schedule";
 import {
   buildMonthlyPortalUrl,
@@ -47,6 +54,8 @@ import {
   normalizeAttendanceCode,
   workResultCellKey
 } from "../domain/workResult";
+import { saveLeaveFormHtmlToFolder } from "../localFolderSave";
+import { getManagerStampDataUrl, managerStampUrl } from "../stampAsset";
 import { isViewerMode } from "../storage";
 import {
   downloadStaffWorkResultExcel,
@@ -54,13 +63,16 @@ import {
   getConnectedWorkResultFolderName,
   isFolderSaveSupported,
   saveStaffWorkResultToFolder,
-  WORK_RESULT_ROOT_FOLDER_PATH
+  WORK_RESULT_ROOT_FOLDER_PATH,
+  workResultExcelFilename
 } from "../workResultExcel";
+import { LeaveFormPanel } from "./LeaveFormPanel";
 
 export type WorkResultSubTab = "staff" | "pharmacist";
 export type WorkResultPrintTarget = "both" | "result" | "leave";
 
 const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"];
+const UNIES_REPORT_EMAIL = "seun@unies.com";
 
 type WorkResultTabProps = {
   schedule: MonthSchedule;
@@ -147,6 +159,14 @@ export function WorkResultTab({
   const [subTab, setSubTab] = useState<WorkResultSubTab>("staff");
   const [savingFolder, setSavingFolder] = useState(false);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [approvingAndMailing, setApprovingAndMailing] = useState(false);
+  const [mailDispatchInfo, setMailDispatchInfo] = useState<{
+    mailtoUrl: string;
+    gmailUrl: string;
+    excelLabel: string;
+    leaveCount: number;
+    leaveFolderLabel: string;
+  } | null>(null);
   const [publishingCloud, setPublishingCloud] = useState(false);
   const [togglingApproval, setTogglingApproval] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
@@ -224,7 +244,29 @@ export function WorkResultTab({
   }
 
   const isFinalized = sheet.finalized;
+  const isManagerApproved = Boolean(sheet.managerApproved);
   const isReadOnly = isViewerMode || isFinalized;
+
+  const monthLeaveForms = useMemo(
+    () =>
+      buildLeaveApplicationForms({
+        requests: portalRequests,
+        leaveRows,
+        monthKey: currentMonthKey
+      }),
+    [currentMonthKey, leaveRows, portalRequests]
+  );
+
+  const approvedLeaveForms = useMemo(
+    () => monthLeaveForms.filter((f) => f.isApproved),
+    [monthLeaveForms]
+  );
+
+  const requestsById = useMemo(() => {
+    const map: Record<string, ScheduleChangeRequest> = {};
+    for (const r of portalRequests) map[r.id] = r;
+    return map;
+  }, [portalRequests]);
   const folderApiSupported = isFolderSaveSupported();
 
   function handleCellChange(memberId: string, day: number, rawValue: string) {
@@ -366,6 +408,131 @@ export function WorkResultTab({
     } finally {
       setDownloadingExcel(false);
     }
+  }
+
+  function buildUniesMailUrls(excelFilename: string): {
+    mailtoUrl: string;
+    gmailUrl: string;
+  } {
+    const subject = `[동국대일산병원 약제팀] ${sheet.year}년 ${sheet.month}월 위탁직원 근무 결과표 및 휴가원 송부`;
+    const leaveSummaryLines =
+      approvedLeaveForms.length > 0
+        ? approvedLeaveForms.map(
+            (form, idx) =>
+              `${idx + 1}. ${form.requesterName} (${form.startDateKey}, ${form.requestTypeLabel} ${formatLeaveDaysCount(form.daysCount)}일) - ${form.fileName}`
+          )
+        : ["(해당 월 승인된 휴가원 없음)"];
+
+    const body = [
+      "안녕하세요, 동국대학교일산병원 약제팀입니다.",
+      "",
+      `${sheet.year}년 ${sheet.month}월 위탁직원 근무 결과표(약제팀 부서장 날인 완료) 및 승인된 휴가원 ${approvedLeaveForms.length}건을 송부드립니다.`,
+      "",
+      "■ 첨부 서류 목록",
+      `- 근무 결과표: ${excelFilename}`,
+      ...leaveSummaryLines.map((line) => `- 휴가원 ${line}`),
+      "",
+      "감사합니다."
+    ].join("\n");
+
+    const encodedSubject = encodeURIComponent(subject);
+    const encodedBody = encodeURIComponent(body);
+    return {
+      mailtoUrl: `mailto:${UNIES_REPORT_EMAIL}?subject=${encodedSubject}&body=${encodedBody}`,
+      gmailUrl: `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(UNIES_REPORT_EMAIL)}&su=${encodedSubject}&body=${encodedBody}`
+    };
+  }
+
+  async function handleApproveAndSendWorkResult() {
+    if (isViewerMode) return;
+    setApprovingAndMailing(true);
+    setStatusMessage("");
+    const nowIso = new Date().toISOString();
+
+    onUpdateMonthEdits((current) => ({
+      ...current,
+      finalized: true,
+      managerApproved: true,
+      managerApprovedAt: nowIso
+    }));
+
+    const stampedSheet: StaffWorkResultSheet = {
+      ...sheet,
+      finalized: true,
+      managerApproved: true,
+      managerApprovedAt: nowIso
+    };
+
+    const excelFilename = workResultExcelFilename(sheet.year, sheet.month);
+    let excelLabel = excelFilename;
+    let leaveFolderLabel = "";
+
+    try {
+      try {
+        const res = await saveStaffWorkResultToFolder(
+          stampedSheet,
+          leaveRows,
+          schedule,
+          false
+        );
+        if (res.savedToFolder && res.folderName) {
+          excelLabel = `${res.folderName}\\${res.filename}`;
+        }
+      } catch {
+        await downloadStaffWorkResultExcel(stampedSheet, leaveRows, schedule);
+      }
+
+      if (approvedLeaveForms.length > 0) {
+        const stampDataUrl = await getManagerStampDataUrl();
+        for (const form of approvedLeaveForms) {
+          const html = buildStandaloneLeaveFormHtml(form, stampDataUrl);
+          const saveRes = await saveLeaveFormHtmlToFolder({
+            year: sheet.year,
+            month: sheet.month,
+            filename: form.fileName,
+            htmlContent: html
+          });
+          if (saveRes.cancelled) break;
+          if (saveRes.folderLabel) leaveFolderLabel = saveRes.folderLabel;
+        }
+      }
+
+      const { mailtoUrl, gmailUrl } = buildUniesMailUrls(excelFilename);
+      setMailDispatchInfo({
+        mailtoUrl,
+        gmailUrl,
+        excelLabel,
+        leaveCount: approvedLeaveForms.length,
+        leaveFolderLabel
+      });
+
+      const mailLink = document.createElement("a");
+      mailLink.href = mailtoUrl;
+      document.body.appendChild(mailLink);
+      mailLink.click();
+      mailLink.remove();
+
+      setStatusMessage(
+        `근무 결과표 하단 '약제팀' 란에 부서장 도장을 날인하고, 근무 결과표(${excelFilename})와 승인된 휴가원 ${approvedLeaveForms.length}건 저장 및 ${UNIES_REPORT_EMAIL} 메일 전송 창을 열었습니다.`
+      );
+    } catch {
+      setStatusMessage(
+        "결재 도장은 날인되었으나 파일 저장 중 일부 오류가 발생했습니다. 아래 버튼으로 다시 저장하거나 메일을 열어주세요."
+      );
+    } finally {
+      setApprovingAndMailing(false);
+    }
+  }
+
+  function handleClearManagerApproval() {
+    if (isViewerMode) return;
+    onUpdateMonthEdits((current) => ({
+      ...current,
+      managerApproved: false,
+      managerApprovedAt: undefined
+    }));
+    setMailDispatchInfo(null);
+    setStatusMessage("근무 결과표 결재 확인(약제팀 도장)을 해제했습니다.");
   }
 
   const showResultForPrint =
@@ -565,6 +732,35 @@ export function WorkResultTab({
               <p className="wr-status-message" role="status">
                 {statusMessage}
               </p>
+            )}
+
+            {mailDispatchInfo && (
+              <div className="wr-mail-dispatch-bar">
+                <div>
+                  <strong>
+                    <Mail size={14} /> {UNIES_REPORT_EMAIL} 메일 전송 준비 완료
+                  </strong>
+                  <span>
+                    첨부 파일: <code>{mailDispatchInfo.excelLabel}</code>
+                    {mailDispatchInfo.leaveCount > 0
+                      ? ` + 휴가원 ${mailDispatchInfo.leaveCount}건${mailDispatchInfo.leaveFolderLabel ? ` (${mailDispatchInfo.leaveFolderLabel})` : ""}`
+                      : " (승인된 휴가원 없음)"}
+                  </span>
+                </div>
+                <div className="wr-mail-dispatch-actions">
+                  <a href={mailDispatchInfo.mailtoUrl} className="wr-approve-btn">
+                    <Mail size={14} /> 기본 메일 앱 열기
+                  </a>
+                  <a
+                    href={mailDispatchInfo.gmailUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="wr-portal-link-btn"
+                  >
+                    <ExternalLink size={14} /> Gmail 웹으로 보내기
+                  </a>
+                </div>
+              </div>
             )}
           </section>
 
@@ -936,7 +1132,11 @@ export function WorkResultTab({
                     {sheet.year}년 {String(sheet.month).padStart(2, "0")}월 직원 근무 결과표 · 연차 현황
                   </h2>
                   <span className={`wr-badge ${isFinalized ? "finalized" : "editing"}`}>
-                    {isFinalized ? "수정 완료 (인쇄·저장 가능)" : "엑셀 편집 중"}
+                    {isManagerApproved
+                      ? "결재 확인 완료 (도장 날인됨)"
+                      : isFinalized
+                        ? "수정 완료 (인쇄·저장 가능)"
+                        : "엑셀 편집 중"}
                   </span>
                 </div>
                 <p className="work-result-subtitle">
@@ -973,6 +1173,29 @@ export function WorkResultTab({
                     onClick={() => handleToggleFinalized(false)}
                   >
                     <Edit3 size={15} /> 다시 수정하기
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="wr-approve-stamp-btn"
+                  disabled={isViewerMode || approvingAndMailing}
+                  onClick={() => void handleApproveAndSendWorkResult()}
+                  title={`근무 결과표 하단 약제팀 란에 도장을 날인하고 휴가원과 함께 ${UNIES_REPORT_EMAIL}으로 메일 전송`}
+                >
+                  <Stamp size={15} />{" "}
+                  {approvingAndMailing
+                    ? "결재·메일 준비 중..."
+                    : isManagerApproved
+                      ? "결재 재전송 (seun@unies.com)"
+                      : "근무 결과표 결재 확인"}
+                </button>
+                {isManagerApproved && !isViewerMode && (
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={handleClearManagerApproval}
+                  >
+                    도장 해제
                   </button>
                 )}
               </div>
@@ -1048,6 +1271,35 @@ export function WorkResultTab({
               <p className="wr-status-message" role="status">
                 {statusMessage}
               </p>
+            )}
+
+            {mailDispatchInfo && (
+              <div className="wr-mail-dispatch-bar">
+                <div>
+                  <strong>
+                    <Mail size={14} /> {UNIES_REPORT_EMAIL} 메일 전송 준비 완료
+                  </strong>
+                  <span>
+                    첨부 파일: <code>{mailDispatchInfo.excelLabel}</code>
+                    {mailDispatchInfo.leaveCount > 0
+                      ? ` + 휴가원 ${mailDispatchInfo.leaveCount}건${mailDispatchInfo.leaveFolderLabel ? ` (${mailDispatchInfo.leaveFolderLabel})` : ""}`
+                      : " (승인된 휴가원 없음)"}
+                  </span>
+                </div>
+                <div className="wr-mail-dispatch-actions">
+                  <a href={mailDispatchInfo.mailtoUrl} className="wr-approve-btn">
+                    <Mail size={14} /> 기본 메일 앱 열기
+                  </a>
+                  <a
+                    href={mailDispatchInfo.gmailUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="wr-portal-link-btn"
+                  >
+                    <ExternalLink size={14} /> Gmail 웹으로 보내기
+                  </a>
+                </div>
+              </div>
             )}
 
             <div className="wr-code-legend">
@@ -1360,7 +1612,15 @@ export function WorkResultTab({
                       <td key={`o-${item.day}`}>{item.off}</td>
                     ))}
                     <td colSpan={2} rowSpan={3} className="wr-sign-box"></td>
-                    <td colSpan={4} rowSpan={3} className="wr-sign-box"></td>
+                    <td colSpan={4} rowSpan={3} className="wr-sign-box wr-sign-box-pharmacy">
+                      {isManagerApproved && (
+                        <img
+                          src={managerStampUrl}
+                          alt="약제팀 부서장 승인 도장"
+                          className="wr-sign-stamp"
+                        />
+                      )}
+                    </td>
                   </tr>
                   <tr>
                     <th colSpan={2}>결 원 수</th>
@@ -1665,6 +1925,22 @@ export function WorkResultTab({
               </div>
             </div>
           )}
+
+          <div className="no-print">
+            <LeaveFormPanel
+              year={sheet.year}
+              month={sheet.month}
+              forms={monthLeaveForms}
+              isAdmin={true}
+              firebaseReady={firebaseReady}
+              isLoggedIn={Boolean(authUser)}
+              hasMapping={true}
+              requestsById={requestsById}
+              onApproveLeaveRequest={
+                isViewerMode ? undefined : (rawReq) => onApproveRequest(rawReq)
+              }
+            />
+          </div>
         </>
       )}
     </div>

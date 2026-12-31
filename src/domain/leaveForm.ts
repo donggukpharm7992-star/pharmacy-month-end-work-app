@@ -1,0 +1,644 @@
+import {
+  PortalRequestStatus,
+  PortalRequestType,
+  ScheduleChangeRequest
+} from "./schedulePortal";
+import {
+  DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES,
+  StaffAnnualLeaveRow,
+  StaffWorkRole,
+  staffMemberId
+} from "./workResult";
+
+export type LeaveFormRequestType = "annual" | "half" | "sick" | "official";
+
+export const LEAVE_FORM_TYPE_SHORT_LABELS: Record<LeaveFormRequestType, string> = {
+  annual: "연차",
+  half: "반차",
+  sick: "병가",
+  official: "공가"
+};
+
+export type StaffLeaveFormMetadata = {
+  department?: string;
+  employeeNumber?: string;
+  emergencyContact?: string;
+};
+
+export type LeaveApplicationForm = {
+  id: string;
+  requestId: string;
+  monthKey: string;
+  requesterName: string;
+  staffRole: StaffWorkRole;
+  memberId: string;
+  department: string;
+  employeeNumber: string;
+  hireDate: string;
+  totalLeave: number | null;
+  usedLeave: number | null;
+  remainingLeave: number | null;
+  startDateKey: string;
+  endDateKey: string;
+  daysCount: number;
+  requestType: LeaveFormRequestType;
+  requestTypeLabel: string;
+  reason: string;
+  emergencyContact: string;
+  submittedDateKey: string;
+  status: PortalRequestStatus;
+  isCancelled: boolean;
+  isApproved: boolean;
+  autoApproved: boolean;
+  approvedByName: string;
+  decidedAt?: string;
+  createdAt: string;
+  createdByEmail?: string;
+  createdByUid?: string;
+  fileName: string;
+};
+
+const CONTACT_TAG_REGEX = /\s*\[연락처:\s*([^\]]+)\]\s*$/;
+
+export function isLeaveFormRequestType(
+  type: PortalRequestType
+): type is LeaveFormRequestType {
+  return (
+    type === "annual" ||
+    type === "half" ||
+    type === "sick" ||
+    type === "official"
+  );
+}
+
+export function encodeLeaveReasonWithContact(
+  reason: string,
+  emergencyContact?: string
+): string {
+  const cleanReason = reason.replace(CONTACT_TAG_REGEX, "").trim();
+  const cleanContact = (emergencyContact ?? "").trim();
+  if (!cleanContact) return cleanReason.slice(0, 300);
+  const tag = `[연락처: ${cleanContact}]`;
+  const combined = cleanReason ? `${cleanReason} ${tag}` : tag;
+  return combined.slice(0, 300);
+}
+
+export function parseLeaveReasonAndContact(rawReason: string): {
+  reason: string;
+  emergencyContact: string;
+} {
+  const text = (rawReason ?? "").trim();
+  const match = text.match(CONTACT_TAG_REGEX);
+  if (!match) {
+    return { reason: text, emergencyContact: "" };
+  }
+  const emergencyContact = match[1].trim();
+  const reason = text.replace(CONTACT_TAG_REGEX, "").trim();
+  return { reason, emergencyContact };
+}
+
+export function formatKoreanDateParts(dateKey: string): {
+  yearShort: string;
+  yearFull: string;
+  month: string;
+  day: string;
+} {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((dateKey ?? "").trim());
+  if (!match) {
+    return { yearShort: "", yearFull: "", month: "", day: "" };
+  }
+  return {
+    yearFull: match[1],
+    yearShort: match[1].slice(2),
+    month: String(Number(match[2])),
+    day: String(Number(match[3]))
+  };
+}
+
+function isoToLocalDateKey(iso: string | undefined, fallbackDateKey: string): string {
+  if (!iso) return fallbackDateKey;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
+    return match ? match[1] : fallbackDateKey;
+  }
+  const y = parsed.getFullYear();
+  const m = String(parsed.getMonth() + 1).padStart(2, "0");
+  const d = String(parsed.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function formatLeaveDaysCount(days: number): string {
+  if (Number.isInteger(days)) return String(days);
+  return String(Number(days.toFixed(1)));
+}
+
+export function formatLeaveNumber(value: number | null): string {
+  if (value === null || Number.isNaN(value)) return "";
+  if (Number.isInteger(value)) return String(value);
+  return String(Number(value.toFixed(1)));
+}
+
+export function buildLeaveFormFileName(options: {
+  startDateKey: string;
+  requesterName: string;
+  requestTypeLabel: string;
+}): string {
+  const safeName = options.requesterName.replace(/[\\/:*?"<>|]/g, "").trim() || "직원";
+  const safeType = options.requestTypeLabel.replace(/[\\/:*?"<>|]/g, "").trim() || "휴가";
+  const safeDate = options.startDateKey.replace(/[\\/:*?"<>|]/g, "").trim() || "날짜미상";
+  return `휴가원_${safeDate}_${safeName}_${safeType}.html`;
+}
+
+export function buildLeaveApplicationForms(options: {
+  requests: ScheduleChangeRequest[];
+  leaveRows: StaffAnnualLeaveRow[];
+  monthKey?: string;
+  metadataByMemberId?: Record<string, StaffLeaveFormMetadata>;
+}): LeaveApplicationForm[] {
+  const { requests, leaveRows, monthKey, metadataByMemberId = {} } = options;
+
+  // 승인된 휴가 취소 요청 맵: `${requesterName}::${dateKey}` -> 최신 createdAt
+  const latestCancelByKey = new Map<string, string>();
+  for (const req of requests) {
+    if (
+      req.group === "staff" &&
+      req.requestType === "leave_cancel" &&
+      req.status === "approved"
+    ) {
+      const key = `${req.requesterName.trim()}::${req.dateKey}`;
+      const prev = latestCancelByKey.get(key);
+      if (!prev || req.createdAt > prev) {
+        latestCancelByKey.set(key, req.createdAt);
+      }
+    }
+  }
+
+  const leaveRowById = new Map<string, StaffAnnualLeaveRow>();
+  const leaveRowByName = new Map<string, StaffAnnualLeaveRow>();
+  for (const row of leaveRows) {
+    leaveRowById.set(row.member.id, row);
+    leaveRowByName.set(row.member.name.trim(), row);
+  }
+
+  const forms: LeaveApplicationForm[] = [];
+
+  for (const req of requests) {
+    if (req.group !== "staff") continue;
+    if (!isLeaveFormRequestType(req.requestType)) continue;
+    if (monthKey && req.monthKey !== monthKey) continue;
+
+    const requesterName = req.requesterName.trim();
+    const staffRole: StaffWorkRole = req.staffRole ?? "D";
+    const memberId = staffMemberId(staffRole, requesterName);
+    const leaveRow = leaveRowById.get(memberId) ?? leaveRowByName.get(requesterName);
+    const meta = metadataByMemberId[memberId] ?? {};
+    const defaultProfile = DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES[memberId];
+
+    const cancelTime = latestCancelByKey.get(`${requesterName}::${req.dateKey}`);
+    const isCancelled = Boolean(cancelTime && cancelTime >= req.createdAt);
+    const isApproved = req.status === "approved" && !isCancelled;
+
+    const { reason: parsedReason, emergencyContact: parsedContact } =
+      parseLeaveReasonAndContact(req.reason);
+    const requestTypeLabel = LEAVE_FORM_TYPE_SHORT_LABELS[req.requestType];
+    const displayReason = parsedReason
+      ? parsedReason
+      : `${requestTypeLabel} 사용`;
+
+    const totalLeave = leaveRow && !leaveRow.isNight ? leaveRow.accruedDays : null;
+    const usedLeave =
+      leaveRow && !leaveRow.isNight
+        ? Number(
+            (
+              (leaveRow.priorUsedDays ?? 0) +
+              (leaveRow.currentMonthUsedDays ?? 0)
+            ).toFixed(1)
+          )
+        : null;
+    const remainingLeave = leaveRow && !leaveRow.isNight ? leaveRow.remainingDays : null;
+
+    const daysCount = req.requestType === "half" ? 0.5 : 1;
+    const submittedDateKey = isoToLocalDateKey(req.createdAt, req.dateKey);
+
+    forms.push({
+      id: `leave-form-${req.id}`,
+      requestId: req.id,
+      monthKey: req.monthKey,
+      requesterName,
+      staffRole,
+      memberId,
+      department: meta.department?.trim() || "약제팀",
+      employeeNumber: meta.employeeNumber?.trim() || "",
+      hireDate: leaveRow?.hireDate || defaultProfile?.hireDate || "",
+      totalLeave,
+      usedLeave,
+      remainingLeave,
+      startDateKey: req.dateKey,
+      endDateKey: req.dateKey,
+      daysCount,
+      requestType: req.requestType,
+      requestTypeLabel,
+      reason: displayReason,
+      emergencyContact: parsedContact || meta.emergencyContact?.trim() || "",
+      submittedDateKey,
+      status: req.status,
+      isCancelled,
+      isApproved,
+      autoApproved: Boolean(req.autoApproved),
+      approvedByName: req.approvedByName?.trim() || (isApproved ? "부서장" : ""),
+      decidedAt: req.decidedAt,
+      createdAt: req.createdAt,
+      createdByEmail: req.createdByEmail,
+      createdByUid: req.createdByUid,
+      fileName: buildLeaveFormFileName({
+        startDateKey: req.dateKey,
+        requesterName,
+        requestTypeLabel
+      })
+    });
+  }
+
+  forms.sort((a, b) => {
+    const dateDiff = b.startDateKey.localeCompare(a.startDateKey);
+    if (dateDiff !== 0) return dateDiff;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+
+  return forms;
+}
+
+/**
+ * 휴가원 열람 권한 필터링:
+ * - 관리자(isAdmin) 또는 오프라인 모드(!firebaseReady): 모든 직원의 휴가원 전체 열람 가능
+ * - 일반 직원: 로그인 + 본인 이름/계정과 일치하는 본인 휴가원만 열람 가능
+ */
+export function filterVisibleLeaveForms(options: {
+  forms: LeaveApplicationForm[];
+  isAdmin: boolean;
+  firebaseReady: boolean;
+  authUserEmail?: string | null;
+  authUserUid?: string | null;
+  mappedMemberId?: string | null;
+  mappedMemberName?: string | null;
+}): LeaveApplicationForm[] {
+  const {
+    forms,
+    isAdmin,
+    firebaseReady,
+    authUserEmail,
+    authUserUid,
+    mappedMemberId,
+    mappedMemberName
+  } = options;
+
+  if (isAdmin || !firebaseReady) {
+    return forms;
+  }
+
+  const normalizedEmail = authUserEmail?.trim().toLowerCase() ?? "";
+  const uid = authUserUid?.trim() ?? "";
+  const myId = mappedMemberId?.trim() ?? "";
+  const myName = mappedMemberName?.trim() ?? "";
+
+  if (!normalizedEmail && !uid && !myId && !myName) {
+    return [];
+  }
+
+  return forms.filter((form) => {
+    if (myId && form.memberId === myId) return true;
+    if (myName && form.requesterName.trim() === myName) return true;
+    if (uid && form.createdByUid === uid) return true;
+    if (normalizedEmail && form.createdByEmail?.trim().toLowerCase() === normalizedEmail) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * 휴가원 폴더에 저장되는 독립 실행형(인쇄/보관용) HTML 문서 생성
+ * - (주) 유니에스 휴가신청서 양식을 그대로 구현
+ * - 승인 완료 시 부서장 승인 란에 배경 투명 도장 이미지 자동 날인
+ */
+export function buildStandaloneLeaveFormHtml(
+  form: LeaveApplicationForm,
+  stampDataUrl?: string
+): string {
+  const start = formatKoreanDateParts(form.startDateKey);
+  const end = formatKoreanDateParts(form.endDateKey);
+  const submitted = formatKoreanDateParts(form.submittedDateKey);
+  const hire = form.hireDate ? formatKoreanDateParts(form.hireDate) : null;
+  const hireText = hire?.yearFull
+    ? `${hire.yearFull}년 ${hire.month}월 ${hire.day}일`
+    : escapeHtml(form.hireDate);
+
+  const stampMarkup =
+    form.isApproved && stampDataUrl
+      ? `<img src="${stampDataUrl}" alt="부서장 승인 도장" class="stamp-img" />`
+      : form.isApproved
+        ? `<span class="stamp-fallback">승인</span>`
+        : "";
+
+  return `<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(form.fileName.replace(/\.html$/i, ""))}</title>
+  <style>
+    @page { size: A4 portrait; margin: 16mm; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #f5f5f5;
+      font-family: "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", sans-serif;
+      color: #111;
+    }
+    .sheet {
+      width: 190mm;
+      min-height: 262mm;
+      margin: 0 auto;
+      background: #fff;
+      border: 1.5px solid #222;
+      display: flex;
+      flex-direction: column;
+    }
+    .top-header {
+      display: grid;
+      grid-template-columns: 1fr 240px;
+      border-bottom: 1.2px solid #222;
+      min-height: 112px;
+    }
+    .title-area {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .title-text {
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: 0.35em;
+      padding: 0 0 6px 0.35em;
+      border-bottom: 2.5px solid #222;
+    }
+    .approval-table {
+      width: 100%;
+      height: 100%;
+      border-collapse: collapse;
+      border-left: 1.2px solid #222;
+    }
+    .approval-table th,
+    .approval-table td {
+      border: 1px solid #222;
+      border-top: none;
+      border-right: none;
+      text-align: center;
+      vertical-align: middle;
+    }
+    .approval-table tr:last-child td { border-bottom: none; }
+    .approval-side {
+      width: 32px;
+      font-weight: 700;
+      font-size: 14px;
+      line-height: 2.4;
+      border-left: none !important;
+    }
+    .approval-head {
+      height: 36px;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+    .approval-box {
+      height: 76px;
+      width: 104px;
+      position: relative;
+    }
+    .stamp-img {
+      width: 58px;
+      height: 68px;
+      object-fit: contain;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .stamp-fallback {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 48px;
+      height: 48px;
+      border: 2px solid #c62828;
+      border-radius: 50%;
+      color: #c62828;
+      font-weight: 800;
+      font-size: 13px;
+    }
+    .info-section {
+      padding: 28px 28px 22px;
+      font-size: 15px;
+      line-height: 2.25;
+    }
+    .info-row {
+      display: flex;
+      align-items: baseline;
+      gap: 16px;
+    }
+    .info-pair {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 240px;
+    }
+    .info-label {
+      display: inline-block;
+      min-width: 72px;
+      font-weight: 600;
+    }
+    .leave-summary {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 32px;
+      margin-top: 2px;
+    }
+    .leave-summary span { font-weight: 600; }
+    .leave-num {
+      display: inline-block;
+      min-width: 34px;
+      text-align: center;
+      font-weight: 700;
+    }
+    .statement {
+      padding: 26px 32px 34px;
+      font-size: 15.5px;
+      line-height: 1.9;
+      text-indent: 3em;
+    }
+    .detail-table {
+      width: 100%;
+      border-collapse: collapse;
+      border-top: 1.2px solid #222;
+      border-bottom: 1.2px solid #222;
+    }
+    .detail-table th,
+    .detail-table td {
+      border-bottom: 1px solid #222;
+      padding: 15px 18px;
+      font-size: 15px;
+    }
+    .detail-table tr:last-child th,
+    .detail-table tr:last-child td { border-bottom: none; }
+    .detail-table th {
+      width: 120px;
+      border-right: 1px solid #222;
+      font-weight: 700;
+      text-align: center;
+      letter-spacing: 0.25em;
+      padding-left: calc(18px + 0.25em);
+    }
+    .detail-table th.tight {
+      letter-spacing: 0.05em;
+      padding-left: 18px;
+    }
+    .footer-section {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 46px 48px 54px;
+    }
+    .submit-block {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 28px;
+      font-size: 16px;
+    }
+    .submit-date {
+      padding-right: 24px;
+      letter-spacing: 0.12em;
+    }
+    .submit-person {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      padding-right: 24px;
+    }
+    .submit-name {
+      min-width: 110px;
+      text-align: center;
+      font-weight: 700;
+      font-size: 17px;
+    }
+    .company-footer {
+      text-align: center;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      margin-top: 48px;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .sheet { width: 100%; min-height: 262mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="top-header">
+      <div class="title-area">
+        <div class="title-text">휴가신청서</div>
+      </div>
+      <table class="approval-table">
+        <tr>
+          <th rowspan="2" class="approval-side">결<br />재</th>
+          <th class="approval-head">승인<br />(부서장)</th>
+          <th class="approval-head">확인</th>
+        </tr>
+        <tr>
+          <td class="approval-box">${stampMarkup}</td>
+          <td class="approval-box"></td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="info-section">
+      <div class="info-row">
+        <div class="info-pair">
+          <span class="info-label">소 속 :</span>
+          <span>${escapeHtml(form.department)}</span>
+        </div>
+      </div>
+      <div class="info-row">
+        <div class="info-pair">
+          <span class="info-label">성 명 :</span>
+          <strong>${escapeHtml(form.requesterName)}</strong>
+        </div>
+        <div class="info-pair">
+          <span class="info-label">사원번호 :</span>
+          <span>${escapeHtml(form.employeeNumber)}</span>
+        </div>
+      </div>
+      <div class="info-row">
+        <div class="info-pair">
+          <span class="info-label">입사일 :</span>
+          <span>${hireText}</span>
+        </div>
+      </div>
+      <div class="leave-summary">
+        <div><span>총휴가 :</span> <span class="leave-num">${formatLeaveNumber(form.totalLeave)}</span> 개</div>
+        <div><span>사용휴가 :</span> <span class="leave-num">${formatLeaveNumber(form.usedLeave)}</span> 개</div>
+        <div><span>잔여휴가 :</span> <span class="leave-num">${formatLeaveNumber(form.remainingLeave)}</span> 개</div>
+      </div>
+    </div>
+
+    <div class="statement">
+      아래와 같은 사유로 휴가를 신청하오니 검토후 허락하여 주시기 바랍니다.
+    </div>
+
+    <table class="detail-table">
+      <tr>
+        <th>기간</th>
+        <td>
+          20<strong>${start.yearShort}</strong> 년 <strong>${start.month}</strong> 월 <strong>${start.day}</strong> 일
+          &nbsp;~&nbsp;
+          20<strong>${end.yearShort}</strong> 년 <strong>${end.month}</strong> 월 <strong>${end.day}</strong> 일 까지
+          (&nbsp;<strong>${formatLeaveDaysCount(form.daysCount)}</strong> 일간&nbsp;)
+        </td>
+      </tr>
+      <tr>
+        <th>사유</th>
+        <td>[${escapeHtml(form.requestTypeLabel)}] ${escapeHtml(form.reason)}</td>
+      </tr>
+      <tr>
+        <th class="tight">긴급연락처</th>
+        <td>${escapeHtml(form.emergencyContact)}</td>
+      </tr>
+    </table>
+
+    <div class="footer-section">
+      <div class="submit-block">
+        <div class="submit-date">
+          20<strong>${submitted.yearShort}</strong> 년 &nbsp;<strong>${submitted.month}</strong> 월 &nbsp;<strong>${submitted.day}</strong> 일
+        </div>
+        <div class="submit-person">
+          <span>제 출 인 :</span>
+          <span class="submit-name">${escapeHtml(form.requesterName)}</span>
+          <span>(인)</span>
+        </div>
+      </div>
+      <div class="company-footer">(주) 유니에스 대표이사 &nbsp;귀하</div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
