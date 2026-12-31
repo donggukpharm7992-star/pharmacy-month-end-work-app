@@ -46,7 +46,7 @@ import {
   StaffEmailMapping,
   StaffWorkConfirmation
 } from "../domain/workConfirmation";
-import { AuthUserSummary } from "../firebaseSync";
+import { AuthUserSummary, requestGmailSendAccessToken } from "../firebaseSync";
 import {
   GmailApiDisabledError,
   GmailAttachment,
@@ -503,6 +503,9 @@ export function WorkResultTab({
     );
 
     try {
+      // 0. 클릭 사용자 제스처가 만료되어 팝업이 차단되기 전에 Gmail 발송 권한 토큰을 먼저 확보
+      const gmailAccessToken = await requestGmailSendAccessToken(authUser?.email);
+
       // 1. '근무 결과표만 인쇄' 내용 + 약제팀 도장이 포함된 결재본 엑셀 바이트 생성
       const workbook = await buildStaffWorkResultWorkbook(
         stampedSheet,
@@ -543,7 +546,8 @@ export function WorkResultTab({
         subject,
         bodyText: body,
         attachments,
-        loginHintEmail: authUser?.email
+        loginHintEmail: authUser?.email,
+        accessToken: gmailAccessToken
       });
 
       const sentAt = new Date().toISOString();

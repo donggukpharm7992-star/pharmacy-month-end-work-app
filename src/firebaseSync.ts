@@ -6,6 +6,7 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   setPersistence,
   signInWithPopup,
   signInWithRedirect,
@@ -171,16 +172,22 @@ export async function signInWithGoogle(): Promise<AuthUserSummary | null> {
   }
 }
 
-let cachedGmailAccessToken: { token: string; expiresAt: number } | null = null;
+let cachedGmailAccessToken: { token: string; email: string; expiresAt: number } | null = null;
 
 /**
  * Gmail API(파일 첨부 자동 발송) 호출용 OAuth Access Token을 획득합니다.
  * - 기존 Firebase Google 로그인에 gmail.send 권한을 추가 요청합니다.
+ * - 이미 로그인된 세션이 있으면 reauthenticateWithPopup을 우선 사용해 계정이 임의로 교체되지 않도록 보호합니다.
  */
 export async function requestGmailSendAccessToken(
   loginHintEmail?: string
 ): Promise<string> {
-  if (cachedGmailAccessToken && Date.now() < cachedGmailAccessToken.expiresAt) {
+  const normalizedHint = loginHintEmail?.trim() ? normalizeEmail(loginHintEmail) : "";
+  if (
+    cachedGmailAccessToken &&
+    Date.now() < cachedGmailAccessToken.expiresAt &&
+    (!normalizedHint || cachedGmailAccessToken.email === normalizedHint)
+  ) {
     return cachedGmailAccessToken.token;
   }
   const fb = ensureFirebase();
@@ -190,10 +197,13 @@ export async function requestGmailSendAccessToken(
   await setPersistence(fb.auth, browserLocalPersistence);
   const provider = new GoogleAuthProvider();
   provider.addScope("https://www.googleapis.com/auth/gmail.send");
-  if (loginHintEmail?.trim()) {
-    provider.setCustomParameters({ login_hint: loginHintEmail.trim() });
+  const hint = normalizedHint || (fb.auth.currentUser?.email ? normalizeEmail(fb.auth.currentUser.email) : "");
+  if (hint) {
+    provider.setCustomParameters({ login_hint: hint });
   }
-  const result = await signInWithPopup(fb.auth, provider);
+  const result = fb.auth.currentUser
+    ? await reauthenticateWithPopup(fb.auth.currentUser, provider)
+    : await signInWithPopup(fb.auth, provider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const accessToken = credential?.accessToken;
   if (!accessToken) {
@@ -201,6 +211,7 @@ export async function requestGmailSendAccessToken(
   }
   cachedGmailAccessToken = {
     token: accessToken,
+    email: normalizeEmail(result.user.email ?? hint),
     expiresAt: Date.now() + 45 * 60 * 1000
   };
   return accessToken;
@@ -338,7 +349,8 @@ export function subscribePortalRequests(
     collection(fb.db, "portalRequests"),
     { includeMetadataChanges: true },
     (snap) => {
-      if (snap.metadata.hasPendingWrites || snap.metadata.fromCache) return;
+      if (snap.metadata.hasPendingWrites) return;
+      if (snap.metadata.fromCache && snap.empty) return;
       const list: ScheduleChangeRequest[] = [];
       snap.forEach((docSnap) => {
         const data = docSnap.data() as ScheduleChangeRequest;

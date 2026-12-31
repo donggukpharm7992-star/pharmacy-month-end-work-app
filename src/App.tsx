@@ -1233,15 +1233,39 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       sheet: effectivePortalSheetsByMonth[currentWorkResultMonthKey] ?? staffWorkResultSheet,
       confirmations: workConfirmations
     });
-  const portalAnnualLeaveRows = useMemo(
-    () =>
-      buildAnnualLeaveRows({
-        sheet: portalWorkResultSheet,
-        profiles: mergedStaffLeaveProfiles,
-        workResultByMonth
-      }),
-    [mergedStaffLeaveProfiles, portalWorkResultSheet, workResultByMonth]
-  );
+  const portalAnnualLeaveRows = useMemo(() => {
+    const publishedRows = publishedPortalSheet?.publishedLeaveRows;
+    if (publishedRows && publishedRows.length > 0) {
+      const currentRowsById = new Map(
+        portalWorkResultSheet.rows.map((row) => [row.member.id, row])
+      );
+      return publishedRows.map((leaveRow) => {
+        if (leaveRow.isNight || leaveRow.remainingDays === null || leaveRow.currentMonthUsedDays === null) {
+          return leaveRow;
+        }
+        const liveRow = currentRowsById.get(leaveRow.member.id);
+        if (!liveRow) return leaveRow;
+        const liveUsed = liveRow.summary.annual + liveRow.summary.half * 0.5;
+        const delta = liveUsed - leaveRow.currentMonthUsedDays;
+        if (delta === 0) return leaveRow;
+        return {
+          ...leaveRow,
+          currentMonthUsedDays: liveUsed,
+          remainingDays: Number((leaveRow.remainingDays - delta).toFixed(1))
+        };
+      });
+    }
+    return buildAnnualLeaveRows({
+      sheet: portalWorkResultSheet,
+      profiles: mergedStaffLeaveProfiles,
+      workResultByMonth
+    });
+  }, [
+    mergedStaffLeaveProfiles,
+    portalWorkResultSheet,
+    publishedPortalSheet,
+    workResultByMonth
+  ]);
 
   const dailyScheduleOverlay = useMemo(
     () =>
@@ -1336,10 +1360,10 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   async function handleBindEmailMapping(mapping: StaffEmailMapping) {
     const emailKey = normalizeEmail(mapping.email);
     const normalized: StaffEmailMapping = { ...mapping, email: emailKey };
-    setStaffEmailMappings((current) => ({ ...current, [emailKey]: normalized }));
     if (firebaseReady && authUser) {
       await writeEmailMappingToCloud(normalized);
     }
+    setStaffEmailMappings((current) => ({ ...current, [emailKey]: normalized }));
   }
 
   async function handleAdminUpdateEmailMapping(
@@ -1391,6 +1415,40 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     setWorkConfirmations((current) => ({ ...current, [confirmation.id]: confirmation }));
   }
 
+  function buildPublishRosterPayload() {
+    const publishedNightStaffNames = normalizeNightStaffPositions(lists.nightStaffPositions)
+      .flat()
+      .filter(Boolean);
+    const publishedDayStaffNames = lists.weekendStaff.map((n) => n.trim()).filter(Boolean);
+    const publishedPharmacistNames = Array.from(
+      new Set([...lists.nightPharmacists, ...lists.weekendPharmacists].map((n) => n.trim()).filter(Boolean))
+    );
+    return {
+      publishedLeaveRows: staffAnnualLeaveRows,
+      publishedNightStaffNames,
+      publishedDayStaffNames,
+      publishedPharmacistNames
+    };
+  }
+
+  async function pruneRemovedStaffEmailMappings() {
+    if (!firebaseReady || !authUser || !isAdminUser) return;
+    const activeIds = new Set(staffWorkResultSheet.rows.map((row) => row.member.id));
+    if (activeIds.size === 0) return;
+    const orphanedEmails = Object.values(staffEmailMappings)
+      .filter((mapping) => !activeIds.has(mapping.memberId))
+      .map((mapping) => mapping.email);
+    if (orphanedEmails.length === 0) return;
+    for (const email of orphanedEmails) {
+      await deleteEmailMappingFromCloud(email);
+    }
+    setStaffEmailMappings((current) => {
+      const next = { ...current };
+      for (const email of orphanedEmails) delete next[email];
+      return next;
+    });
+  }
+
   async function handlePublishMonthToCloud() {
     if (!firebaseReady || !authUser) return;
     const existingCloud = publishedWorkResultMonths[currentWorkResultMonthKey];
@@ -1398,6 +1456,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       currentWorkResultMonthKey,
       {
         ...staffWorkResultSheet,
+        ...buildPublishRosterPayload(),
         publishedBaseCells: manualResults[currentWorkResultMonthKey]?.cells,
         publishedSchedule: schedule,
         publishedScheduleCellEdits: extractMonthScheduleCellEdits(
@@ -1410,6 +1469,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       },
       authUser.email
     );
+    await pruneRemovedStaffEmailMappings();
   }
 
   async function handleTogglePortalMonthApproval(nextApproved: boolean) {
@@ -1422,6 +1482,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       currentWorkResultMonthKey,
       {
         ...staffWorkResultSheet,
+        ...buildPublishRosterPayload(),
         publishedBaseCells: manualResults[currentWorkResultMonthKey]?.cells,
         publishedSchedule: schedule,
         publishedScheduleCellEdits: extractMonthScheduleCellEdits(
@@ -1434,6 +1495,9 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       },
       authUser.email
     );
+    if (nextApproved) {
+      await pruneRemovedStaffEmailMappings();
+    }
   }
 
   function handleImportPortalRequest(request: ScheduleChangeRequest) {
@@ -1523,10 +1587,31 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   }, []);
 
   if (isPortalActive) {
-    const nightStaffNames = lists.nightStaffPositions.flat().filter(Boolean);
-    const allPharmacistNames = Array.from(
-      new Set([...lists.nightPharmacists, ...lists.weekendPharmacists])
-    );
+    const nightStaffNames =
+      publishedPortalSheet?.publishedNightStaffNames?.length
+        ? publishedPortalSheet.publishedNightStaffNames
+        : publishedPortalSheet
+          ? publishedPortalSheet.rows.filter((r) => r.member.role === "N").map((r) => r.member.name)
+          : lists.nightStaffPositions.flat().filter(Boolean);
+    const dayStaffNames =
+      publishedPortalSheet?.publishedDayStaffNames?.length
+        ? publishedPortalSheet.publishedDayStaffNames
+        : publishedPortalSheet
+          ? publishedPortalSheet.rows.filter((r) => r.member.role === "D").map((r) => r.member.name)
+          : lists.weekendStaff;
+    const allPharmacistNames =
+      publishedPortalSheet?.publishedPharmacistNames?.length
+        ? publishedPortalSheet.publishedPharmacistNames
+        : publishedPortalSheet?.publishedSchedule
+          ? Array.from(
+              new Set(
+                publishedPortalSheet.publishedSchedule.days.flatMap((d) => [
+                  ...d.nightPharmacists,
+                  ...d.dayPharmacists
+                ]).filter(Boolean)
+              )
+            )
+          : Array.from(new Set([...lists.nightPharmacists, ...lists.weekendPharmacists]));
     return (
       <SchedulePortalView
         schedule={portalScheduleState.schedule}
@@ -1535,7 +1620,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
         workResultSheet={portalWorkResultSheet}
         leaveRows={portalAnnualLeaveRows}
         nightStaffNames={nightStaffNames}
-        dayStaffNames={lists.weekendStaff}
+        dayStaffNames={dayStaffNames}
         pharmacistNames={allPharmacistNames}
         requests={portalRequests}
         onSubmitRequest={handleSubmitPortalRequest}

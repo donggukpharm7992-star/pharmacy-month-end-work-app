@@ -145,11 +145,13 @@ export async function buildStaffWorkResultWorkbook(
       cell.border = borderAll;
     }
   }
-  for (let c = 55; c <= 60; c += 1) {
-    const cell = ws.getCell(5, c);
-    cell.font = { name: "맑은 고딕", size: 9, bold: true };
-    cell.alignment = { horizontal: "center", vertical: "middle" };
-    cell.border = borderAll;
+  if (!workResultOnly) {
+    for (let c = 55; c <= 60; c += 1) {
+      const cell = ws.getCell(5, c);
+      cell.font = { name: "맑은 고딕", size: 9, bold: true };
+      cell.alignment = { horizontal: "center", vertical: "middle" };
+      cell.border = borderAll;
+    }
   }
 
   // Row 6..: 직원 데이터 행 (A4 한 페이지 가독성에 맞춰 행 높이 자동 조절)

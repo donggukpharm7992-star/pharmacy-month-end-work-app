@@ -251,6 +251,10 @@ export function preparePortalSubmission(
   } };
 }
 
+function resolveStaffRole(request: ScheduleChangeRequest): StaffWorkRole {
+  return request.staffRole ?? (request.requestType === "night_change" ? "N" : "D");
+}
+
 export function applyApprovedStaffRequestToMonthEdits(
   current: MonthWorkResultEdits,
   request: ScheduleChangeRequest,
@@ -262,8 +266,7 @@ export function applyApprovedStaffRequestToMonthEdits(
   const day = Number(request.dateKey.split("-")[2]);
   if (!Number.isInteger(day) || day < 1 || day > 31) return current;
 
-  const role: StaffWorkRole =
-    request.staffRole ?? (request.requestType === "night_change" ? "N" : "D");
+  const role: StaffWorkRole = resolveStaffRole(request);
   const reqName = request.requesterName.trim();
   const swapName = request.swapTargetName?.trim() ?? "";
   const requesterId = staffMemberId(role, reqName);
@@ -354,7 +357,7 @@ export function applyApprovedRequestsToMonthEdits(
   const beforeLeave = new Map<string, string | undefined>();
   const beforeDuty = new Map<string, string | undefined>();
   for (const req of approvedStaffReqs) {
-    const key = workResultCellKey(staffMemberId(req.staffRole ?? "D", req.requesterName.trim()), Number(req.dateKey.slice(-2)));
+    const key = workResultCellKey(staffMemberId(resolveStaffRole(req), req.requesterName.trim()), Number(req.dateKey.slice(-2)));
     if (["annual", "half", "official", "sick"].includes(req.requestType) && !beforeLeave.has(key)) {
       beforeLeave.set(key, edits.cells[key]);
     }
@@ -408,13 +411,23 @@ export function applyApprovedRequestsToSheet(
   if (approvedStaffReqs.length === 0) return sheet;
 
   const affectedDates = new Set(approvedStaffReqs.map(req => req.dateKey));
+  const baseCellKeys = new Set<string>();
+  for (const req of requests) {
+    if (req.group !== "staff" || req.status !== "approved" || !affectedDates.has(req.dateKey)) continue;
+    const role = resolveStaffRole(req);
+    const dayNum = Number(req.dateKey.slice(-2));
+    baseCellKeys.add(workResultCellKey(staffMemberId(role, req.requesterName.trim()), dayNum));
+    if (req.swapTargetName?.trim()) {
+      baseCellKeys.add(workResultCellKey(staffMemberId(role, req.swapTargetName.trim()), dayNum));
+    }
+  }
   const syntheticEdits = applyApprovedRequestsToMonthEdits(
     {
-      cells: Object.fromEntries(requests
-        .filter(req => req.group === "staff" && req.status === "approved" && affectedDates.has(req.dateKey))
-        .map(req => workResultCellKey(staffMemberId(req.staffRole ?? "D", req.requesterName.trim()), Number(req.dateKey.slice(-2))))
-        .filter(key => sheet.publishedBaseCells?.[key] !== undefined)
-        .map(key => [key, normalizeAttendanceCode(sheet.publishedBaseCells?.[key])])),
+      cells: Object.fromEntries(
+        Array.from(baseCellKeys)
+          .filter(key => sheet.publishedBaseCells?.[key] !== undefined)
+          .map(key => [key, normalizeAttendanceCode(sheet.publishedBaseCells?.[key])])
+      ),
       nightOverrides: {}, note: sheet.note
     },
     requests.filter(req => affectedDates.has(req.dateKey)),
@@ -427,8 +440,7 @@ export function applyApprovedRequestsToSheet(
   const cancelledKeys = new Set<string>();
   for (const req of approvedStaffReqs) {
     const day = Number(req.dateKey.split("-")[2]);
-    const role: StaffWorkRole =
-      req.staffRole ?? (req.requestType === "night_change" ? "N" : "D");
+    const role: StaffWorkRole = resolveStaffRole(req);
     const key = workResultCellKey(staffMemberId(role, req.requesterName.trim()), day);
     if (req.requestType === "leave_cancel") {
       cancelledKeys.add(key);
@@ -578,15 +590,16 @@ export function evaluatePortalRequestApproval(options: {
     .sort(requestOrder);
 
   for (const req of chronologicalReqs) {
+    const reqName = req.requesterName.trim();
     if (req.requestType === "annual") {
-      annualNames.add(req.requesterName);
-      halfNames.delete(req.requesterName);
+      annualNames.add(reqName);
+      halfNames.delete(reqName);
     } else if (req.requestType === "half") {
-      halfNames.add(req.requesterName);
-      annualNames.delete(req.requesterName);
+      halfNames.add(reqName);
+      annualNames.delete(reqName);
     } else if (["leave_cancel", "sick", "official"].includes(req.requestType)) {
-      annualNames.delete(req.requesterName);
-      halfNames.delete(req.requesterName);
+      annualNames.delete(reqName);
+      halfNames.delete(reqName);
     }
   }
 

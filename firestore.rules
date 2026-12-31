@@ -19,10 +19,14 @@ rules_version = '2';
 //      - memberName: string (required, 1..40 chars)
 //      - role: string (required, "N" | "D")
 //      - linkedAt: string (required, 1..40 chars)
-//      - linkedByUid: string | null (optional, <= 128 chars)
+//      - linkedByUid: string | null (optional in schema, required == auth.uid on non-admin self-create, <= 128 chars)
 //    Access:
 //      - Read: authenticated users
-//      - Create: admin OR authenticated user self-binding their own lowercase email (one-time)
+//      - Create: admin OR authenticated user self-binding their own lowercase email (one-time,
+//        with linkedByUid == request.auth.uid and memberId == role + ":" + memberName).
+//        NOTE: Global uniqueness of memberId across different email documents cannot be enforced
+//        in Firestore Security Rules alone without a separate client-written lock collection
+//        (e.g. staffMemberLocks/{memberId}) or a Cloud Function.
 //      - Update / Delete: admin only
 //
 // 3. Collection: workResultMonths/{monthKey}
@@ -31,7 +35,9 @@ rules_version = '2';
 //      - monthKey: string (required, immutable on update, == doc ID, matches YYYY-MM)
 //      - year: int (required, 2000..2100)
 //      - month: int (required, 1..12)
-//      - sheet: map (required, <= 200 top-level keys)
+//      - sheet: map (required, <= 200 top-level keys; includes rows, publishedLeaveRows,
+//        publishedNightStaffNames, publishedDayStaffNames, publishedPharmacistNames,
+//        publishedSchedule, publishedScheduleCellEdits, portalApproved, etc.)
 //      - updatedAt: string (required, 1..40 chars)
 //      - updatedByEmail: string (required, valid email, <= 120 chars)
 //    Access:
@@ -56,7 +62,24 @@ rules_version = '2';
 //        matches memberId and whose auth email/uid match confirmedByEmail/confirmedByUid
 //      - Delete: admin only
 //
-// 5. Collection: portalRequests/{requestId}
+// 5. Collection: portalDayRevisions/{dateKey}
+//    Document ID: YYYY-MM-DD
+//    Fields:
+//      - updatedAt: timestamp (required, == request.time)
+//    Access:
+//      - Get / Create / Update: authenticated users with email (transaction serialization lock)
+//
+// 6. Collection: portalContacts/{requestId}
+//    Document ID: requestId (matches portalRequests/{requestId})
+//    Fields:
+//      - uid: string (required, == request.auth.uid on create)
+//      - contact: string (required, 1..40 chars)
+//    Access:
+//      - Read: admin OR owner (resource.data.uid == request.auth.uid)
+//      - Create: authenticated user creating matching portalRequests/{requestId} in same tx
+//      - Delete: admin only
+//
+// 7. Collection: portalRequests/{requestId}
 //    Document ID: requestId
 //    Fields:
 //      - id: string (required, immutable on update, == requestId, 1..128 chars)
@@ -66,7 +89,7 @@ rules_version = '2';
 //      - requesterName: string (required, immutable on update, 1..40 chars)
 //      - swapTargetName: string | null (optional, <= 40 chars; immutable on swap-target update)
 //      - dateKey: string (required, immutable on update, 1..32 chars)
-//      - requestType: string (required, immutable on update, 1..60 chars)
+//      - requestType: string (required, immutable on update, allowed PortalRequestType enum)
 //      - reason: string (required, 0..300 chars; immutable on swap-target update)
 //      - status: string (required, "pending" | "approved" | "rejected")
 //      - autoApproved: bool | null (optional; immutable on swap-target update)
@@ -77,11 +100,14 @@ rules_version = '2';
 //      - approvedByName: string | null (optional, <= 40 chars)
 //    Access:
 //      - Read: authenticated users
-//      - Create: authenticated user with own uid, own lowercase email, and either status == "pending"
-//        or autoApproved == true for requestType in ["annual", "half", "leave_cancel"]
+//      - Create: authenticated user with own uid & lowercase email, authorized requester identity
+//        (admin for anyone; non-admin staff or any user with a staffEmailMappings doc must match
+//        their mapped memberName & role; unmapped pharmacists may only create pending requests),
+//        and either status == "pending" OR (autoApproved == true for ["annual", "half", "leave_cancel"]
+//        by admin or a mapped staff member matching their own memberName & role)
 //      - Update: admin OR designated swap target employee (staffEmailMappings/{userEmail()}.memberName == swapTargetName)
 //        transitioning a pending duty_swap/night_change request to approved/rejected
-//      - Delete: admin only
+//      - Delete: admin OR requester withdrawing their own pending duty_assign request
 //
 // ===============================================================
 
@@ -157,12 +183,35 @@ service cloud.firestore {
              monthKey.matches("^\\d{4}-(0[1-9]|1[0-2])$");
     }
 
+    function hasStaffMapping() {
+      return isAuthenticatedWithEmail() &&
+             exists(/databases/$(database)/documents/staffEmailMappings/$(userEmail()));
+    }
+
+    function myStaffMapping() {
+      return get(/databases/$(database)/documents/staffEmailMappings/$(userEmail())).data;
+    }
+
+    function matchesMyStaffMapping(data) {
+      return hasStaffMapping() &&
+             data.requesterName == myStaffMapping().memberName &&
+             (!('staffRole' in data) ||
+              data.staffRole == null ||
+              data.staffRole == myStaffMapping().role);
+    }
+
+    function isAuthorizedPortalRequester(data) {
+      return isAdmin() ||
+             (data.group == 'staff' && matchesMyStaffMapping(data)) ||
+             (data.group == 'pharmacist' && (!hasStaffMapping() || matchesMyStaffMapping(data)));
+    }
+
     function isConfirmedSelf(data) {
       return isAuthenticatedWithEmail() &&
              userEmail() == data.confirmedByEmail &&
              request.auth.uid == data.confirmedByUid &&
-             exists(/databases/$(database)/documents/staffEmailMappings/$(userEmail())) &&
-             get(/databases/$(database)/documents/staffEmailMappings/$(userEmail())).data.memberId == data.memberId;
+             hasStaffMapping() &&
+             myStaffMapping().memberId == data.memberId;
     }
 
     function isSwapTargetApprover() {
@@ -172,8 +221,8 @@ service cloud.firestore {
              'swapTargetName' in resource.data &&
              resource.data.swapTargetName is string &&
              resource.data.swapTargetName.size() > 0 &&
-             exists(/databases/$(database)/documents/staffEmailMappings/$(userEmail())) &&
-             get(/databases/$(database)/documents/staffEmailMappings/$(userEmail())).data.memberName == resource.data.swapTargetName;
+             hasStaffMapping() &&
+             myStaffMapping().memberName == resource.data.swapTargetName;
     }
 
     // ===============================================================
@@ -278,7 +327,19 @@ service cloud.firestore {
              isNonEmptyString(data.requesterName, 40) &&
              isValidOptionalString(data, 'swapTargetName', 0, 40) &&
              isNonEmptyString(data.dateKey, 32) &&
-             isNonEmptyString(data.requestType, 60) &&
+             data.requestType in [
+               'annual',
+               'half',
+               'leave_cancel',
+               'duty_assign',
+               'duty_cancel',
+               'duty_swap',
+               'night_change',
+               'training',
+               'sick',
+               'official',
+               'off'
+             ] &&
              isBoundedString(data.reason, 0, 300) &&
              data.status in ['pending', 'approved', 'rejected'] &&
              (!('autoApproved' in data) || data.autoApproved == null || data.autoApproved is bool) &&
@@ -300,6 +361,10 @@ service cloud.firestore {
     }
 
     // 2. Staff Google email -> memberId mapping
+    // NOTE: Self-create allows legitimate one-time employee binding on first login.
+    // Enforcing global uniqueness of memberId across different email documents requires
+    // a dedicated lock collection (e.g., staffMemberLocks/{memberId}) written in the same
+    // transaction or a Cloud Function, which the client does not currently write.
     match /staffEmailMappings/{email} {
       allow read: if isAuthenticated();
 
@@ -309,9 +374,9 @@ service cloud.firestore {
                          (
                            isAuthenticatedWithEmail() &&
                            userEmail() == email &&
-                           (!('linkedByUid' in request.resource.data) ||
-                            request.resource.data.linkedByUid == null ||
-                            request.resource.data.linkedByUid == request.auth.uid)
+                           request.resource.data.linkedByUid == request.auth.uid &&
+                           request.resource.data.memberId ==
+                             request.resource.data.role + ':' + request.resource.data.memberName
                          )
                        );
 
@@ -377,6 +442,7 @@ service cloud.firestore {
                        isValidPortalRequest(request.resource.data, requestId) &&
                        request.resource.data.createdByUid == request.auth.uid &&
                        request.resource.data.createdByEmail == userEmail() &&
+                       isAuthorizedPortalRequester(request.resource.data) &&
                        (
                          (
                            request.resource.data.status == 'pending' &&
@@ -393,7 +459,11 @@ service cloud.firestore {
                          (
                            request.resource.data.status == 'approved' &&
                            request.resource.data.autoApproved == true &&
-                           request.resource.data.requestType in ['annual', 'half', 'leave_cancel']
+                           request.resource.data.requestType in ['annual', 'half', 'leave_cancel'] &&
+                           (!('approvedByName' in request.resource.data) ||
+                            request.resource.data.approvedByName == null ||
+                            request.resource.data.approvedByName == '') &&
+                           (isAdmin() || matchesMyStaffMapping(request.resource.data))
                          )
                        );
 

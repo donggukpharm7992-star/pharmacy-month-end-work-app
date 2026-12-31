@@ -248,9 +248,11 @@ export function buildLeaveApplicationForms(options: {
 
   for (const memberDrafts of draftsByMember.values()) {
     const sampleLeaveRow = memberDrafts[0]?.leaveRow;
-    const isNight = !sampleLeaveRow || sampleLeaveRow.isNight;
+    const isNight = sampleLeaveRow
+      ? sampleLeaveRow.isNight
+      : memberDrafts[0]?.staffRole === "N";
     const endOfMonthRemaining =
-      !isNight && sampleLeaveRow.remainingDays !== null
+      !isNight && sampleLeaveRow && sampleLeaveRow.remainingDays !== null
         ? sampleLeaveRow.remainingDays
         : null;
 
@@ -282,7 +284,7 @@ export function buildLeaveApplicationForms(options: {
 
       if (item.isApproved) {
         const before = runningBalance;
-        const after = roundHalf(Math.max(0, before - item.annualDeduction));
+        const after = roundHalf(before - item.annualDeduction);
         runningBalance = after;
         balanceByReqId.set(item.req.id, {
           totalLeave: before,
@@ -294,7 +296,7 @@ export function buildLeaveApplicationForms(options: {
         const before = endOfMonthRemaining ?? runningBalance;
         const after = item.isCancelled || item.req.status === "rejected"
           ? before
-          : roundHalf(Math.max(0, before - item.annualDeduction));
+          : roundHalf(before - item.annualDeduction);
         balanceByReqId.set(item.req.id, {
           totalLeave: before,
           usedLeave: item.daysCount,

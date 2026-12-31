@@ -15,6 +15,7 @@ export type SendGmailOptions = {
   bodyText: string;
   attachments: GmailAttachment[];
   loginHintEmail?: string;
+  accessToken?: string;
 };
 
 export type SendGmailResult = {
@@ -65,8 +66,9 @@ export function buildGmailRawMessage(options: {
     options.boundary ??
     `----pharmacy_mail_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
+  const sanitizedTo = options.to.replace(/[\r\n]+/g, "").trim();
   const parts: string[] = [
-    `To: ${options.to}`,
+    `To: ${sanitizedTo}`,
     `Subject: ${encodeMimeHeaderUtf8(options.subject)}`,
     "MIME-Version: 1.0",
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
@@ -81,10 +83,11 @@ export function buildGmailRawMessage(options: {
 
   for (const att of options.attachments) {
     const encodedName = encodeMimeHeaderUtf8(att.filename);
+    const rfc2231Name = encodeURIComponent(att.filename);
     parts.push(
       `--${boundary}`,
       `Content-Type: ${att.mimeType}; name="${encodedName}"`,
-      `Content-Disposition: attachment; filename="${encodedName}"`,
+      `Content-Disposition: attachment; filename="${encodedName}"; filename*=UTF-8''${rfc2231Name}`,
       "Content-Transfer-Encoding: base64",
       "",
       wrapBase64(bytesToBase64(att.bytes)),
@@ -133,7 +136,8 @@ export async function sendGmailWithAttachments(
     });
   };
 
-  let token = await requestGmailSendAccessToken(options.loginHintEmail);
+  let token =
+    options.accessToken || (await requestGmailSendAccessToken(options.loginHintEmail));
   let res = await sendOnce(token);
 
   // 만료된 토큰이면 캐시를 비우고 1회 재인증 시도

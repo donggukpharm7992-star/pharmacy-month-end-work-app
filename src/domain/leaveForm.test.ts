@@ -172,4 +172,19 @@ describe("leaveForm domain", () => {
     const pendingHtml = buildStandaloneLeaveFormHtml(forms[1], "data:image/png;base64,AAA");
     expect(pendingHtml).not.toContain("data:image/png;base64,AAA");
   });
+
+  it("preserves negative remaining leave instead of clamping to 0", () => {
+    const negativeRow: StaffAnnualLeaveRow = {
+      ...SAMPLE_LEAVE_ROWS[0],
+      remainingDays: -0.5
+    };
+    const forms = buildLeaveApplicationForms({
+      requests: [SAMPLE_REQUESTS[0]],
+      leaveRows: [negativeRow],
+      monthKey: "2026-12"
+    });
+    expect(forms[0].totalLeave).toBe(0.5);
+    expect(forms[0].usedLeave).toBe(1);
+    expect(forms[0].remainingLeave).toBe(-0.5);
+  });
 });

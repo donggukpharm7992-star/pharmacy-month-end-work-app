@@ -68,14 +68,19 @@ export const defaultNightStaffPositions = [
 ];
 
 export function normalizeNightStaffPositions(positions: string[][]): string[][] {
-  const names = positions
-    .flatMap((pair) => pair)
-    .flatMap((name) => name.split("/").map((item) => item.trim()).filter(Boolean));
+  const normalizedRows = positions
+    .map((pair) =>
+      pair
+        .flatMap((name) => name.split("/").map((item) => item.trim()))
+        .filter(Boolean)
+    )
+    .filter((pair) => pair.length > 0);
 
-  return defaultNightStaffPositions.map((defaultPair, index) => [
-    names[index * 2] ?? defaultPair[0],
-    names[index * 2 + 1] ?? defaultPair[1]
-  ]);
+  if (normalizedRows.length === 0) {
+    return defaultNightStaffPositions.map((pair) => [...pair]);
+  }
+
+  return normalizedRows;
 }
 
 export const defaultWeekendStaff = [
@@ -359,9 +364,14 @@ export function assignNightStaff(
 ): string[] {
   return normalizeNightStaffPositions(positions)
     .map((pair, index) => {
-      const anchor = NIGHT_STAFF_POSITION_ANCHORS[index] ?? NIGHT_STAFF_POSITION_ANCHORS[0];
+      if (pair.length === 0) return "";
+      if (pair.length === 1) return pair[0];
+      const anchor = NIGHT_STAFF_POSITION_ANCHORS[index % NIGHT_STAFF_POSITION_ANCHORS.length];
       const block = Math.floor(diffDays(dateKey, anchor) / 3);
-      return pair[modulo(block, 2) === 0 ? 1 : 0];
+      if (pair.length === 2) {
+        return pair[modulo(block, 2) === 0 ? 1 : 0];
+      }
+      return pair[modulo(block, pair.length)];
     })
     .filter(Boolean);
 }

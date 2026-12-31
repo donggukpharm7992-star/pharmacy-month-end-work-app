@@ -111,6 +111,10 @@ export type StaffWorkResultSheet = {
   publishedSchedule?: MonthSchedule;
   publishedScheduleCellEdits?: Record<string, string>;
   publishedScheduleSubtitle?: string;
+  publishedLeaveRows?: StaffAnnualLeaveRow[];
+  publishedNightStaffNames?: string[];
+  publishedDayStaffNames?: string[];
+  publishedPharmacistNames?: string[];
   portalApproved?: boolean;
   portalApprovedAt?: string;
 };

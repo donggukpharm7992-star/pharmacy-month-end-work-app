@@ -21,6 +21,9 @@ export type JpegPage = {
  * - Gmail 미리보기, Chrome/Edge, Acrobat, 모바일 뷰어 모두에서 100% 호환됩니다.
  */
 export function buildPdfFromJpegPages(pages: JpegPage[]): Uint8Array {
+  if (pages.length === 0) {
+    throw new Error("PDF로 변환할 휴가원이 없습니다.");
+  }
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
@@ -148,22 +151,39 @@ function drawWrappedText(
   x: number,
   y: number,
   maxWidth: number,
-  lineHeight: number
+  lineHeight: number,
+  maxLines = 3
 ) {
-  const chars = Array.from(text);
-  let line = "";
-  let curY = y;
-  for (const ch of chars) {
-    const test = line + ch;
-    if (ctx.measureText(test).width > maxWidth && line.length > 0) {
-      ctx.fillText(line, x, curY);
-      line = ch;
-      curY += lineHeight;
-    } else {
-      line = test;
+  const paragraphs = text.split(/\r?\n/);
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    const chars = Array.from(para);
+    let line = "";
+    for (const ch of chars) {
+      const test = line + ch;
+      if (ctx.measureText(test).width > maxWidth && line.length > 0) {
+        lines.push(line);
+        line = ch;
+      } else {
+        line = test;
+      }
     }
+    if (line || para.length === 0) lines.push(line);
   }
-  if (line) ctx.fillText(line, x, curY);
+
+  const clamped = lines.slice(0, maxLines);
+  if (lines.length > maxLines && clamped.length > 0) {
+    let last = clamped[clamped.length - 1];
+    while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) {
+      last = last.slice(0, -1);
+    }
+    clamped[clamped.length - 1] = `${last}…`;
+  }
+
+  clamped.forEach((lineText, idx) => {
+    ctx.fillText(lineText, x, y + idx * lineHeight);
+  });
 }
 
 /**
@@ -390,16 +410,22 @@ function renderLeaveFormPageToJpeg(
   ctx.font = `600 25px ${fontFamily}`;
   ctx.fillText(periodStr, valX, tableY + row1H / 2);
 
-  ctx.font = `500 25px ${fontFamily}`;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(bx + labelColW + 4, tableY + row1H + 4, bw - labelColW - 8, row2H - 8);
+  ctx.clip();
+  ctx.font = `500 23px ${fontFamily}`;
   const reasonStr = `[${form.requestTypeLabel}] ${form.reason}`;
   drawWrappedText(
     ctx,
     reasonStr,
     valX,
-    tableY + row1H + 42,
+    tableY + row1H + 28,
     bw - labelColW - 60,
-    36
+    30,
+    3
   );
+  ctx.restore();
 
   ctx.font = `500 25px ${fontFamily}`;
   ctx.fillText(form.emergencyContact || "", valX, tableY + row1H + row2H + row3H / 2);
@@ -429,7 +455,7 @@ function renderLeaveFormPageToJpeg(
   ctx.font = `800 44px ${fontFamily}`;
   ctx.fillText("(주) 유니에스 대표이사   귀하", bx + bw / 2, by + bh - 122);
 
-  const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
   return {
     bytes: dataUrlToUint8Array(dataUrl),
     width: W,
@@ -444,7 +470,7 @@ export async function buildLeaveFormsPdfBytes(
   forms: LeaveApplicationForm[]
 ): Promise<Uint8Array> {
   if (forms.length === 0) {
-    return buildPdfFromJpegPages([]);
+    throw new Error("PDF로 변환할 휴가원이 없습니다.");
   }
   const stampImg = await loadImage(managerStampUrl);
   if (!stampImg && forms.some(form => form.isApproved)) {

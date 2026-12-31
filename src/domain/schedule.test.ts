@@ -115,6 +115,25 @@ describe("schedule rules", () => {
     expect(assignNightStaff("2026-09-01", legacyPositions)).toEqual(["고우리", "신혜정", "현경아"]);
   });
 
+  it("preserves resigned night staff deletions and supports adding more than 6 night staff", () => {
+    const resigned = [
+      ["이율경", "고우리"],
+      ["이진명"],
+      ["이현주", "현경아"]
+    ];
+    expect(assignNightStaff("2026-09-01", resigned)).toEqual(["고우리", "이진명", "현경아"]);
+    expect(assignNightStaff("2026-09-04", resigned)).toEqual(["이율경", "이진명", "이현주"]);
+
+    const expanded = [
+      ["이율경", "고우리"],
+      ["이진명", "신혜경"],
+      ["이현주", "현경아"],
+      ["신규A", "신규B"]
+    ];
+    expect(assignNightStaff("2026-09-01", expanded)).toHaveLength(4);
+    expect(assignNightStaff("2026-09-01", expanded)[3]).toBe("신규B");
+  });
+
   it("keeps three night staff on every August date", () => {
     const schedule = buildMonthSchedule(2026, 8);
 

@@ -29,4 +29,8 @@ describe("leaveFormPdf", () => {
     expect(text).toContain("xref\n");
     expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
   });
+
+  it("rejects empty page list instead of producing a 0-page PDF", () => {
+    expect(() => buildPdfFromJpegPages([])).toThrow();
+  });
 });

@@ -30,6 +30,7 @@ describe("gmailSend MIME builder", () => {
     expect(mime).toContain("Subject: =?UTF-8?B?");
     expect(mime).toContain('Content-Type: multipart/mixed; boundary="test-boundary-123"');
     expect(mime).toContain("Content-Disposition: attachment; filename=\"=?UTF-8?B?");
+    expect(mime).toContain("filename*=UTF-8''");
     expect(mime).toContain("UEsDBA=="); // base64 of [0x50, 0x4b, 0x03, 0x04]
     expect(mime).toContain("--test-boundary-123--");
 
