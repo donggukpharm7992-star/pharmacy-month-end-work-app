@@ -1569,6 +1569,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
             pharmacistCellEdits={pharmacistCellEdits}
             onPharmacistCellChange={updatePharmacistCell}
             onPharmacistExport={finalizePharmacistAssignment}
+            onPrint={() => printCurrent("landscape")}
             hasFinalizedPharmacistAssignment={Boolean(finalizedPharmacistAssignments[pharmacistAssignmentMonthKey(year, month)])}
             onPharmacistFinalReset={resetFinalizedPharmacistAssignment}
             assignmentNameLists={assignmentNameLists}
@@ -2029,7 +2030,8 @@ function AssignmentTab({
   anticancerSubNames,
   onAnticancerSubToggle,
   mergeBlankPharmacistCells,
-  setMergeBlankPharmacistCells
+  setMergeBlankPharmacistCells,
+  onPrint
 }: {
   year: number;
   month: number;
@@ -2052,8 +2054,11 @@ function AssignmentTab({
   onAnticancerSubToggle: (name: string, checked: boolean) => void;
   mergeBlankPharmacistCells: boolean;
   setMergeBlankPharmacistCells: (value: boolean) => void;
+  onPrint: () => void;
 }) {
   const [selectedView, setSelectedView] = useState<AssignmentViewId>("staff");
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const [excelExportError, setExcelExportError] = useState("");
   const selectedPrintView =
     assignmentPrintViews.find((view) => view.id === selectedView) ?? assignmentPrintViews[0];
   const pharmacistGroupLists: AssignmentNameLists = {
@@ -2181,85 +2186,93 @@ function AssignmentTab({
   }
 
   async function exportAssignmentExcel() {
-    if (selectedView === "staff") {
+    setExportingExcel(true);
+    setExcelExportError("");
+    try {
+      if (selectedView === "staff") {
+        await downloadAssignmentExcel({
+          filename: `직원_업무분장_${year}-${String(month).padStart(2, "0")}.xlsx`,
+          sheetName: "직원 업무분장",
+          title: `${year}년 ${month}월 직원 업무 분장`,
+          subtitle: scheduleSubtitle,
+          headers: staffAssignmentColumns.map((column) => column.label),
+          rows: staffAssignments.map((row, rowIndex) =>
+            staffAssignmentColumns.map((column) => getStaffEditValue(row, rowIndex, column.key))
+          ),
+          columnWidths: [10.5, 8, 9.5, 32, 9.5, 9.5, 32, 16, 22, 14, 10],
+          fitToOnePage: true,
+          titleFontSize: 25,
+          headerFontSize: 10.5,
+          bodyFontSize: 10,
+          minRowHeight: 24,
+          lineHeight: 14.5
+        });
+        if (!isViewerMode) onStaffExport();
+        return;
+      }
+
+      const excelRows = pharmacistAssignment.rows.map((row) => {
+        if (row.merged) {
+          const value = getPharmacistCellValue(row, "name");
+          return [{ value, colSpan: pharmacistAssignment.columns.length }];
+        }
+
+        const cells: AssignmentExcelCell[] = [];
+        for (let index = 0; index < pharmacistAssignment.columns.length; index += 1) {
+          const column = pharmacistAssignment.columns[index];
+          const value = getPharmacistCellValue(row, column.key);
+          let colSpan = 1;
+          if (
+            mergeBlankPharmacistCells &&
+            !["name", "code", "duty"].includes(column.key) &&
+            !isBlankPharmacistCell(value) &&
+            value.trim() !== "식사"
+          ) {
+            while (index + colSpan < pharmacistAssignment.columns.length) {
+              const nextColumn = pharmacistAssignment.columns[index + colSpan];
+              if (nextColumn.key === "duty") break;
+              const nextValue = getPharmacistCellValue(row, nextColumn.key);
+              if (!isBlankPharmacistCell(nextValue) && !(column.key === "lunchLate" && nextColumn.key === "afternoonA" && nextValue === value)) break;
+              colSpan += 1;
+            }
+          }
+
+          const isRedLunch =
+            (column.key === "lunchEarly" || column.key === "lunchLate") &&
+            !value.includes("추가/긴급") &&
+            /(7988|외래\/퇴원)/.test(value);
+
+          cells.push({
+            value: pharmacistCellDisplayValue(column.key, value),
+            colSpan,
+            highlightRed: isRedLunch
+          });
+          index += colSpan - 1;
+        }
+        return cells;
+      });
+
       await downloadAssignmentExcel({
-        filename: `직원_업무분장_${year}-${String(month).padStart(2, "0")}.xlsx`,
-        sheetName: "직원 업무분장",
-        title: `${year}년 ${month}월 직원 업무 분장`,
+        filename: `약사_업무분장_${year}-${String(month).padStart(2, "0")}.xlsx`,
+        sheetName: "약사 업무분장",
+        title: pharmacistAssignment.title,
         subtitle: scheduleSubtitle,
-        headers: staffAssignmentColumns.map((column) => column.label),
-        rows: staffAssignments.map((row, rowIndex) =>
-          staffAssignmentColumns.map((column) => getStaffEditValue(row, rowIndex, column.key))
-        ),
-        columnWidths: [10.5, 8, 9.5, 32, 9.5, 9.5, 32, 16, 22, 14, 10],
+        headers: pharmacistAssignment.columns.map((column) => column.label),
+        rows: excelRows,
+        columnWidths: [13, 10, 30, 27, 15, 15, 30, 15, 25],
         fitToOnePage: true,
         titleFontSize: 25,
         headerFontSize: 10.5,
-        bodyFontSize: 10,
-        minRowHeight: 24,
-        lineHeight: 14.5
+        bodyFontSize: 9.5,
+        minRowHeight: 19,
+        lineHeight: 13.5
       });
-      if (!isViewerMode) onStaffExport();
-      return;
+      if (!isViewerMode) onPharmacistExport();
+    } catch {
+      setExcelExportError("엑셀 파일을 저장하지 못했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.");
+    } finally {
+      setExportingExcel(false);
     }
-
-    const excelRows = pharmacistAssignment.rows.map((row) => {
-      if (row.merged) {
-        const value = getPharmacistCellValue(row, "name");
-        return [{ value, colSpan: pharmacistAssignment.columns.length }];
-      }
-
-      const cells: AssignmentExcelCell[] = [];
-      for (let index = 0; index < pharmacistAssignment.columns.length; index += 1) {
-        const column = pharmacistAssignment.columns[index];
-        const value = getPharmacistCellValue(row, column.key);
-        let colSpan = 1;
-        if (
-          mergeBlankPharmacistCells &&
-          !["name", "code", "duty"].includes(column.key) &&
-          !isBlankPharmacistCell(value) &&
-          value.trim() !== "식사"
-        ) {
-          while (index + colSpan < pharmacistAssignment.columns.length) {
-            const nextColumn = pharmacistAssignment.columns[index + colSpan];
-            if (nextColumn.key === "duty") break;
-            const nextValue = getPharmacistCellValue(row, nextColumn.key);
-            if (!isBlankPharmacistCell(nextValue) && !(column.key === "lunchLate" && nextColumn.key === "afternoonA" && nextValue === value)) break;
-            colSpan += 1;
-          }
-        }
-
-        const isRedLunch =
-          (column.key === "lunchEarly" || column.key === "lunchLate") &&
-          !value.includes("추가/긴급") &&
-          /(7988|외래\/퇴원)/.test(value);
-
-        cells.push({
-          value: pharmacistCellDisplayValue(column.key, value),
-          colSpan,
-          highlightRed: isRedLunch
-        });
-        index += colSpan - 1;
-      }
-      return cells;
-    });
-
-    await downloadAssignmentExcel({
-      filename: `약사_업무분장_${year}-${String(month).padStart(2, "0")}.xlsx`,
-      sheetName: "약사 업무분장",
-      title: pharmacistAssignment.title,
-      subtitle: scheduleSubtitle,
-      headers: pharmacistAssignment.columns.map((column) => column.label),
-      rows: excelRows,
-      columnWidths: [13, 10, 30, 27, 15, 15, 30, 15, 25],
-      fitToOnePage: true,
-      titleFontSize: 25,
-      headerFontSize: 10.5,
-      bodyFontSize: 9.5,
-      minRowHeight: 19,
-      lineHeight: 13.5
-    });
-    if (!isViewerMode) onPharmacistExport();
   }
 
   return (
@@ -2269,14 +2282,24 @@ function AssignmentTab({
           <h2>업무 분장</h2>
           <p>직원 업무 분장과 약사 업무 분장을 하위 탭으로 분리하고, 모든 칸을 저장 가능한 수기 입력으로 관리합니다.</p>
         </div>
-        <button
-          type="button"
-          className="quiet no-print"
-          onClick={exportAssignmentExcel}
-        >
-          <Save size={16} /> {selectedPrintView.title} 엑셀 출력
-        </button>
+        <div className="top-actions no-print">
+          <button
+            type="button"
+            onClick={onPrint}
+          >
+            <Printer size={16} /> {selectedPrintView.title} 인쇄
+          </button>
+          <button
+            type="button"
+            className="quiet"
+            disabled={exportingExcel}
+            onClick={exportAssignmentExcel}
+          >
+            <Save size={16} /> {exportingExcel ? "엑셀 생성 중" : `${selectedPrintView.title} 엑셀 출력`}
+          </button>
+        </div>
       </div>
+      {excelExportError && <p className="no-print" role="alert">{excelExportError}</p>}
 
       <div className="subtabs assignment-subtabs no-print">
         {assignmentPrintViews.map((view) => (

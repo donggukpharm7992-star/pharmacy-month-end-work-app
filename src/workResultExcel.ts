@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs";
 import { MonthSchedule } from "./domain/schedule";
 import { ROLE_LABELS, StaffAnnualLeaveRow, StaffWorkResultSheet } from "./domain/workResult";
 
@@ -12,7 +13,6 @@ export async function buildStaffWorkResultWorkbook(
   leaveRows: StaffAnnualLeaveRow[],
   schedule: MonthSchedule
 ) {
-  const { default: ExcelJS } = await import("exceljs");
   const workbook = new ExcelJS.Workbook();
   const thinEdge = { style: "thin" as const, color: { argb: "FF000000" } };
   const borderAll = { top: thinEdge, bottom: thinEdge, left: thinEdge, right: thinEdge };

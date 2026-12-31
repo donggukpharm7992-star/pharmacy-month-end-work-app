@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs";
 import { formatAnnualLeaveSubtitle } from "./scheduleExcel";
 
 export type AssignmentExcelCell = {
@@ -44,7 +45,6 @@ function estimateWrappedLineCount(text: string, effectiveColWidth: number): numb
 }
 
 export async function buildAssignmentExcel(options: AssignmentExcelOptions) {
-  const { default: ExcelJS } = await import("exceljs");
   const workbook = new ExcelJS.Workbook();
   const colCount = options.headers.length;
   const lastCol = colIndexToLetter(colCount);
