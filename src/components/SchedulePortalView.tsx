@@ -18,6 +18,7 @@ import {
   buildDailyPortalOverlay,
   encodeRequestTransferCode,
   evaluatePortalRequestApproval,
+  filterVisiblePortalRequests,
   isWithinAutoApproveHours,
   PORTAL_REQUEST_TYPE_LABELS,
   PortalRequesterGroup,
@@ -64,6 +65,7 @@ type SchedulePortalViewProps = {
   firebaseReady: boolean;
   authUser: AuthUserSummary | null;
   authLoading?: boolean;
+  isAdmin?: boolean;
   onSignInGoogle: () => Promise<void>;
   onSignOutGoogle: () => Promise<void>;
   emailMappings: Record<string, StaffEmailMapping>;
@@ -93,6 +95,7 @@ export function SchedulePortalView({
   firebaseReady,
   authUser,
   authLoading = false,
+  isAdmin = false,
   onSignInGoogle,
   onSignOutGoogle,
   emailMappings,
@@ -134,14 +137,28 @@ export function SchedulePortalView({
     [authUser?.email, emailMappings]
   );
 
-  // Google 로그인으로 본인 이름이 연결되면 신청자 이름·구분을 자동 기본값으로 채워줌
+  // 일반 직원이 Google 로그인 + 본인 계정 연결된 경우 직군·근무구분·신청자 이름을 본인 정보로 자동 고정
+  const isLockedToSelf = !isAdmin && Boolean(myMapping);
+  const canPickAnyRequester = isAdmin || !firebaseReady;
+
   useEffect(() => {
-    if (myMapping && !requesterName) {
+    if (isLockedToSelf && myMapping) {
       setGroup("staff");
       setStaffRole(myMapping.role);
       setRequesterName(myMapping.memberName);
+      return;
     }
-  }, [myMapping, requesterName]);
+    if (!authUser && firebaseReady) {
+      setRequesterName("");
+    }
+  }, [authUser, firebaseReady, isLockedToSelf, myMapping]);
+
+  const effectiveGroup: PortalRequesterGroup =
+    isLockedToSelf ? "staff" : group;
+  const effectiveStaffRole: StaffWorkRole =
+    isLockedToSelf && myMapping ? myMapping.role : staffRole;
+  const effectiveRequesterName =
+    isLockedToSelf && myMapping ? myMapping.memberName : requesterName;
 
   const myWorkResultRow = useMemo(
     () =>
@@ -224,9 +241,14 @@ export function SchedulePortalView({
   }
 
   const nameChoices = useMemo(() => {
-    if (group === "pharmacist") return pharmacistNames;
-    return staffRole === "N" ? nightStaffNames : dayStaffNames;
-  }, [dayStaffNames, group, nightStaffNames, pharmacistNames, staffRole]);
+    if (effectiveGroup === "pharmacist") return pharmacistNames;
+    return effectiveStaffRole === "N" ? nightStaffNames : dayStaffNames;
+  }, [dayStaffNames, effectiveGroup, effectiveStaffRole, nightStaffNames, pharmacistNames]);
+
+  const swapNameChoices = useMemo(
+    () => nameChoices.filter((name) => name.trim() !== effectiveRequesterName.trim()),
+    [effectiveRequesterName, nameChoices]
+  );
 
   const monthRequests = useMemo(
     () =>
@@ -234,6 +256,20 @@ export function SchedulePortalView({
         .filter((r) => r.monthKey === monthKey)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [monthKey, requests]
+  );
+
+  const visibleMonthRequests = useMemo(
+    () =>
+      filterVisiblePortalRequests({
+        requests,
+        monthKey,
+        isAdmin,
+        firebaseReady,
+        authUserEmail: authUser?.email,
+        authUserUid: authUser?.uid,
+        mappedMemberName: myMapping?.memberName
+      }),
+    [authUser?.email, authUser?.uid, firebaseReady, isAdmin, monthKey, myMapping?.memberName, requests]
   );
 
   // 로그인한 본인(연결된 직원 이름)이 대신할 사람(교대 대상자)으로 지정된 대기 중 당직/나이트 변경 요청
@@ -260,10 +296,18 @@ export function SchedulePortalView({
         requests,
         dateKey: effectiveDateKey,
         requestType,
-        group,
-        requesterName
+        group: effectiveGroup,
+        requesterName: effectiveRequesterName
       }),
-    [effectiveDateKey, group, requestType, requesterName, requests, schedule, workResultSheet]
+    [
+      effectiveDateKey,
+      effectiveGroup,
+      effectiveRequesterName,
+      requestType,
+      requests,
+      schedule,
+      workResultSheet
+    ]
   );
 
   const dailyOverlay = useMemo(
@@ -280,7 +324,7 @@ export function SchedulePortalView({
       setFeedback("먼저 상단에서 'Google로 로그인'을 완료해야 관리자에게 자동 전송됩니다.");
       return;
     }
-    const trimmedName = requesterName.trim();
+    const trimmedName = effectiveRequesterName.trim();
     if (!trimmedName) {
       setFeedback("신청자 이름을 선택하거나 입력해 주세요.");
       return;
@@ -299,8 +343,8 @@ export function SchedulePortalView({
     const req: ScheduleChangeRequest = {
       id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       monthKey,
-      group,
-      staffRole: group === "staff" ? staffRole : undefined,
+      group: effectiveGroup,
+      staffRole: effectiveGroup === "staff" ? effectiveStaffRole : undefined,
       requesterName: trimmedName,
       swapTargetName: needsSwapTarget ? swapTargetName.trim() || undefined : undefined,
       dateKey: effectiveDateKey,
@@ -347,7 +391,8 @@ export function SchedulePortalView({
           <label>
             <span>직군</span>
             <select
-              value={group}
+              value={effectiveGroup}
+              disabled={isLockedToSelf}
               onChange={(e) => {
                 const next = e.currentTarget.value as PortalRequesterGroup;
                 setGroup(next);
@@ -359,11 +404,12 @@ export function SchedulePortalView({
             </select>
           </label>
 
-          {group === "staff" && (
+          {effectiveGroup === "staff" && (
             <label>
               <span>근무 구분</span>
               <select
-                value={staffRole}
+                value={effectiveStaffRole}
+                disabled={isLockedToSelf}
                 onChange={(e) => {
                   setStaffRole(e.currentTarget.value as StaffWorkRole);
                   setRequesterName("");
@@ -381,17 +427,25 @@ export function SchedulePortalView({
             <span>신청자 이름</span>
             <input
               type="text"
-              list="portal-name-list"
-              value={requesterName}
-              placeholder="이름 선택 또는 입력"
+              list={canPickAnyRequester ? "portal-name-list" : undefined}
+              value={effectiveRequesterName}
+              readOnly={isLockedToSelf}
+              disabled={isLockedToSelf}
+              placeholder={
+                firebaseReady && !authUser
+                  ? "로그인 후 자동 입력"
+                  : "본인 이름 입력"
+              }
               onChange={(e) => setRequesterName(e.currentTarget.value)}
               required
             />
-            <datalist id="portal-name-list">
-              {nameChoices.map((name) => (
-                <option key={name} value={name} />
-              ))}
-            </datalist>
+            {canPickAnyRequester && (
+              <datalist id="portal-name-list">
+                {nameChoices.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            )}
           </label>
 
           <label>
@@ -427,11 +481,16 @@ export function SchedulePortalView({
               <span>교대 대상자 (선택)</span>
               <input
                 type="text"
-                list="portal-name-list"
+                list="portal-swap-name-list"
                 value={swapTargetName}
                 placeholder="교대할 직원/약사 이름"
                 onChange={(e) => setSwapTargetName(e.currentTarget.value)}
               />
+              <datalist id="portal-swap-name-list">
+                {swapNameChoices.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
             </label>
           )}
         </div>
@@ -490,13 +549,17 @@ export function SchedulePortalView({
   const requestHistoryList = (
     <div className="portal-request-list">
       <h3>
-        {schedule.year}년 {schedule.month}월 신청 현황 ({monthRequests.length}건)
+        {schedule.year}년 {schedule.month}월{" "}
+        {isAdmin || !firebaseReady ? "신청 현황" : "내 신청 현황"} (
+        {visibleMonthRequests.length}건)
       </h3>
-      {monthRequests.length === 0 ? (
+      {firebaseReady && !authUser && !isAdmin ? (
+        <p className="portal-empty">Google 로그인 후 본인 신청 내역을 확인할 수 있습니다.</p>
+      ) : visibleMonthRequests.length === 0 ? (
         <p className="portal-empty">등록된 신청 내역이 없습니다.</p>
       ) : (
         <ul>
-          {monthRequests.map((req) => (
+          {visibleMonthRequests.map((req) => (
             <li key={req.id} className={`portal-req-item status-${req.status}`}>
               <div className="portal-req-main">
                 <strong>

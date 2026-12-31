@@ -1255,7 +1255,7 @@ textarea {
   .schedule-section-title {
     display: flex !important;
     justify-content: center;
-    padding: 0 0 4mm;
+    padding: 0 0 6mm;
     border: 0;
     background: #ffffff;
     text-align: center;
@@ -1265,25 +1265,31 @@ textarea {
     width: 100%;
   }
 
-  .schedule-section-title .schedule-subtitle-display {
-    margin-top: 2mm !important;
+  .schedule-section-title h2 {
+    margin: 0 !important;
+    font-size: 24px !important;
+    font-weight: 800 !important;
+    line-height: 1.2 !important;
     color: #000000 !important;
+  }
+
+  .schedule-section-title .schedule-subtitle-display {
+    margin: 2.5mm 0 0 !important;
+    color: #1f2937 !important;
     font-size: 14px !important;
+    font-weight: 700 !important;
   }
 
   .schedule-print-page {
     padding: 0;
     overflow: visible;
-    height: 190mm;
-    min-height: 190mm;
-    display: flex;
-    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    display: block;
     box-sizing: border-box;
   }
 
   .schedule-print-page .schedule-weeks {
-    flex: 1;
-    min-height: 0;
     display: block;
     gap: 0;
     padding: 0;
@@ -1293,12 +1299,9 @@ textarea {
     height: auto;
     min-height: 0;
     overflow: visible;
+    margin-bottom: 3mm;
     break-inside: avoid;
     page-break-inside: avoid;
-  }
-
-  .schedule-print-page .schedule-week:not(:first-child) thead {
-    display: none;
   }
 
   .schedule-print-page .schedule-week-table {
@@ -1312,15 +1315,15 @@ textarea {
   .schedule-print-page .schedule-week-table td {
     min-width: 0;
     height: auto;
-    padding: 1px;
+    padding: 3px 2px;
     border-color: #3f474d;
     border-width: 1px;
-    font-size: 10px;
-    line-height: 1.1;
+    font-size: 11px;
+    line-height: 1.2;
   }
 
   .schedule-print-page .schedule-week-table .time-col {
-    width: 10.5%;
+    width: 11%;
     min-width: 0;
   }
 
@@ -1332,11 +1335,11 @@ textarea {
     width: 100%;
     min-height: 0;
     margin: 0;
-    padding: 2px;
+    padding: 2px 3px;
     border-radius: 2px;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 800;
-    line-height: 1.1;
+    line-height: 1.15;
   }
 
   .schedule-cell-print-value {
@@ -2059,22 +2062,65 @@ textarea {
     padding: 0;
   }
 
+  .assignment-print-page .assignment-print-header {
+    width: 100%;
+    text-align: center;
+    margin: 0 0 6mm;
+  }
+
+  .assignment-print-page .assignment-print-header h3 {
+    width: 100%;
+    margin: 0;
+    text-align: center;
+    font-size: 22px;
+    line-height: 1.25;
+    font-weight: 800;
+    color: #000000;
+  }
+
+  .assignment-print-page .assignment-leave-subtitle {
+    margin: 2mm 0 0;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+    color: #1f2937;
+  }
+
+  .assignment-print-page .assignment-table {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+  }
+
+  .assignment-print-page .assignment-table thead {
+    display: table-header-group;
+  }
+
+  .assignment-print-page .assignment-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .assignment-print-page.staff .staff-assignment-table th,
+  .assignment-print-page.staff .staff-assignment-table td {
+    min-width: 0;
+    padding: 2mm 1.5mm;
+    font-size: 10px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
   .assignment-print-page.pharmacist {
     page: pharmacist-assignment-page;
     break-after: auto;
   }
 
   .assignment-print-page.pharmacist .section-title {
-    margin-bottom: 1mm;
-  }
-
-  .assignment-print-page.pharmacist .pharmacist-title-row h3 {
-    width: 100%;
-    margin: 0 0 2mm;
-    text-align: center;
-    font-size: 16px;
-    line-height: 1.2;
-    font-weight: 800;
+    display: block !important;
+    margin-bottom: 0;
+    padding: 0;
+    border: 0;
+    background: #ffffff;
   }
 
   .assignment-print-page.pharmacist .assignment-source-note {
@@ -2090,9 +2136,9 @@ textarea {
   .assignment-print-page.pharmacist .pharmacist-assignment-table th,
   .assignment-print-page.pharmacist .pharmacist-assignment-table td {
     min-width: 0;
-    padding: 1.2mm 1mm;
-    font-size: 7px;
-    line-height: 1.15;
+    padding: 1.8mm 1.2mm;
+    font-size: 9.5px;
+    line-height: 1.25;
     overflow-wrap: anywhere;
   }
 
@@ -2106,8 +2152,8 @@ textarea {
     width: 6%;
   }
 
-  .assignment-print-page.pharmacist .cell-input,
-  .assignment-print-page.pharmacist .cell-textarea {
+  .assignment-print-page .cell-input,
+  .assignment-print-page .cell-textarea {
     min-height: 0;
     padding: 0;
     border: 0;
@@ -2721,7 +2767,7 @@ button:disabled {
 
   .wr-result-sheet,
   .wr-leave-sheet {
-    padding: 0 !important;
+    padding: 12mm 0 0 0 !important;
     box-shadow: none !important;
   }
 

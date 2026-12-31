@@ -10,6 +10,7 @@ import {
   encodeRequestTransferCode,
   evaluatePortalRequestApproval,
   extractMonthScheduleCellEdits,
+  filterVisiblePortalRequests,
   parsePortalParams,
   resolvePortalSchedule,
   ScheduleChangeRequest
@@ -426,5 +427,85 @@ describe("schedulePortal helpers", () => {
     expect(staffOverlay["2026-12-25"].dutyChangesByRowId.lowerMorningStaff?.addedNames).toEqual([
       "박종연"
     ]);
+  });
+
+  it("shows only own requests to non-admin employees and all requests to admins", () => {
+    const reqs: ScheduleChangeRequest[] = [
+      {
+        id: "r1",
+        monthKey: "2026-12",
+        group: "staff",
+        staffRole: "D",
+        requesterName: "박종연",
+        dateKey: "2026-12-10",
+        requestType: "annual",
+        reason: "개인 연차",
+        status: "approved",
+        createdAt: "2026-12-01T09:00:00Z",
+        createdByEmail: "park@example.com",
+        createdByUid: "uid-park"
+      },
+      {
+        id: "r2",
+        monthKey: "2026-12",
+        group: "staff",
+        staffRole: "D",
+        requesterName: "김지은",
+        dateKey: "2026-12-11",
+        requestType: "half",
+        reason: "반차",
+        status: "approved",
+        createdAt: "2026-12-02T09:00:00Z",
+        createdByEmail: "kim@example.com",
+        createdByUid: "uid-kim"
+      },
+      {
+        id: "r3",
+        monthKey: "2026-12",
+        group: "staff",
+        staffRole: "D",
+        requesterName: "김서훈",
+        swapTargetName: "박종연",
+        dateKey: "2026-12-25",
+        requestType: "duty_swap",
+        reason: "당직 교대",
+        status: "pending",
+        createdAt: "2026-12-03T09:00:00Z",
+        createdByEmail: "seo@example.com",
+        createdByUid: "uid-seo"
+      }
+    ];
+
+    // 일반 직원(박종연): 본인 신청(r1) + 본인이 교대 대상자인 요청(r3)만 표시, 타인 연차(r2) 숨김
+    const staffVisible = filterVisiblePortalRequests({
+      requests: reqs,
+      monthKey: "2026-12",
+      isAdmin: false,
+      firebaseReady: true,
+      authUserEmail: "park@example.com",
+      authUserUid: "uid-park",
+      mappedMemberName: "박종연"
+    });
+    expect(staffVisible.map((r) => r.id)).toEqual(["r3", "r1"]);
+
+    // 관리자: 전체 표시
+    const adminVisible = filterVisiblePortalRequests({
+      requests: reqs,
+      monthKey: "2026-12",
+      isAdmin: true,
+      firebaseReady: true,
+      authUserEmail: "admin@example.com",
+      authUserUid: "uid-admin"
+    });
+    expect(adminVisible.map((r) => r.id)).toEqual(["r3", "r2", "r1"]);
+
+    // 미로그인: 숨김
+    const anonVisible = filterVisiblePortalRequests({
+      requests: reqs,
+      monthKey: "2026-12",
+      isAdmin: false,
+      firebaseReady: true
+    });
+    expect(anonVisible).toEqual([]);
   });
 });

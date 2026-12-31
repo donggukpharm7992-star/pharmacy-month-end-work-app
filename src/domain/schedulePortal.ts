@@ -43,6 +43,8 @@ export type ScheduleChangeRequest = {
   autoApproved?: boolean;
   approvedByName?: string;
   createdAt: string;
+  createdByEmail?: string;
+  createdByUid?: string;
   decidedAt?: string;
 };
 
@@ -848,6 +850,60 @@ export function resolvePortalSchedule(options: {
     scheduleCellEdits: cleanedEdits,
     scheduleSubtitle: localScheduleSubtitle
   };
+}
+
+/**
+ * 직원 포털의 '신청 현황' 목록에 표시할 요청을 권한별로 필터링합니다.
+ * - 관리자(isAdmin) 또는 오프라인 모드(!firebaseReady): 해당 월 전체 신청 표시
+ * - 일반 로그인 사용자: 본인 신청(이름/이메일/UID 일치) 및 본인이 교대 대상자로 지정된 요청만 표시
+ * - 미로그인 상태: 빈 목록 반환
+ */
+export function filterVisiblePortalRequests(options: {
+  requests: ScheduleChangeRequest[];
+  monthKey: string;
+  isAdmin: boolean;
+  firebaseReady: boolean;
+  authUserEmail?: string | null;
+  authUserUid?: string | null;
+  mappedMemberName?: string | null;
+}): ScheduleChangeRequest[] {
+  const {
+    requests,
+    monthKey,
+    isAdmin,
+    firebaseReady,
+    authUserEmail,
+    authUserUid,
+    mappedMemberName
+  } = options;
+
+  const monthList = requests
+    .filter((r) => r.monthKey === monthKey)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  if (isAdmin || !firebaseReady) {
+    return monthList;
+  }
+
+  const normalizedEmail = authUserEmail?.trim().toLowerCase() ?? "";
+  const uid = authUserUid?.trim() ?? "";
+  const myName = mappedMemberName?.trim() ?? "";
+
+  if (!normalizedEmail && !uid && !myName) {
+    return [];
+  }
+
+  return monthList.filter((req) => {
+    if (myName) {
+      if (req.requesterName.trim() === myName) return true;
+      if (req.swapTargetName?.trim() === myName) return true;
+    }
+    if (uid && req.createdByUid === uid) return true;
+    if (normalizedEmail && req.createdByEmail?.trim().toLowerCase() === normalizedEmail) {
+      return true;
+    }
+    return false;
+  });
 }
 
 export function encodeRequestTransferCode(request: ScheduleChangeRequest): string {

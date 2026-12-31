@@ -171,6 +171,35 @@ export async function signOutGoogle(): Promise<void> {
   await signOut(fb.auth);
 }
 
+export function subscribeAdminEmails(
+  callback: (adminEmails: string[]) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb) {
+    callback([]);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(fb.db, "appConfig", "admins"),
+    (docSnap) => {
+      if (!docSnap.exists()) {
+        callback([]);
+        return;
+      }
+      const data = docSnap.data() as { adminEmails?: unknown };
+      const emails = Array.isArray(data?.adminEmails)
+        ? data.adminEmails
+            .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+            .map((email) => normalizeEmail(email))
+        : [];
+      callback(emails);
+    },
+    () => {
+      callback([]);
+    }
+  );
+}
+
 export function subscribeConfirmations(
   callback: (confirmations: Record<string, StaffWorkConfirmation>) => void
 ): () => void {

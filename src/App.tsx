@@ -78,7 +78,12 @@ import {
   pharmacistMonthlyEditKey
 } from "./domain/pharmacistAssignmentEdits";
 import { appStorage, isViewerMode, useLocalStorageState } from "./storage";
-import { downloadScheduleExcel, scheduleDutyRows } from "./scheduleExcel";
+import {
+  downloadScheduleExcel,
+  formatAnnualLeaveSubtitle,
+  scheduleDutyRows
+} from "./scheduleExcel";
+import { AssignmentExcelCell, downloadAssignmentExcel } from "./assignmentExcel";
 import { WorkResultPrintTarget, WorkResultTab } from "./components/WorkResultTab";
 import { SchedulePortalView } from "./components/SchedulePortalView";
 import {
@@ -104,6 +109,7 @@ import {
   publishWorkResultMonthToCloud,
   signInWithGoogle,
   signOutGoogle,
+  subscribeAdminEmails,
   subscribeAuthUser,
   subscribeConfirmations,
   subscribeEmailMappings,
@@ -320,82 +326,6 @@ function staffCellValue(
   return row[columnKey] ?? "";
 }
 
-function escapeHtml(value: string) {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-type ExcelExportCell = {
-  value: string;
-  colSpan?: number;
-};
-
-function downloadExcelFile(
-  filename: string,
-  title: string,
-  headers: string[],
-  rows: Array<Array<string | ExcelExportCell>>,
-  fitLandscapePage = false
-) {
-  const columnWidths = fitLandscapePage
-    ? `<colgroup>${["7%", "6%", "18%", "15%", "10%", "10%", "20%", "11%", "13%"]
-        .map((width) => `<col style="width:${width}" />`)
-        .join("")}</colgroup>`
-    : "";
-  const table = `
-    <table border="1">${columnWidths}
-      <caption>${escapeHtml(title)}</caption>
-      <thead><tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("")}</tr></thead>
-      <tbody>
-        ${rows
-          .map(
-            (row) =>
-              `<tr>${row
-                .map((cell) => {
-                  const exportCell = typeof cell === "string" ? { value: cell } : cell;
-                  const colSpan = exportCell.colSpan && exportCell.colSpan > 1 ? ` colspan="${exportCell.colSpan}"` : "";
-                  return `<td${colSpan}>${escapeHtml(exportCell.value).replace(/\n/g, "<br />")}</td>`;
-                })
-                .join("")}</tr>`
-          )
-          .join("")}
-      </tbody>
-    </table>
-  `;
-  const excelPageSetup = fitLandscapePage
-    ? `<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet>
-        <x:Name>약사 업무분장</x:Name><x:WorksheetOptions>
-        <x:PageSetup><x:Layout x:Orientation="Landscape"/>
-        <x:PageMargins x:Bottom="0.24" x:Left="0.24" x:Right="0.24" x:Top="0.24"/></x:PageSetup>
-        <x:FitToPage/><x:Print><x:FitWidth>1</x:FitWidth><x:FitHeight>1</x:FitHeight></x:Print>
-        </x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->`
-    : "";
-  const html = `<!doctype html><html xmlns:o="urn:schemas-microsoft-com:office:office"
-    xmlns:x="urn:schemas-microsoft-com:office:excel"
-    xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="UTF-8" />
-    <style>
-      @page { size: A4 landscape; margin: 6mm; }
-      body { margin: 0; font-family: Arial, "맑은 고딕", sans-serif; }
-      table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-      caption { font-size: 12pt; font-weight: 800; line-height: 1.2; padding: 3px 0 6px; text-align: center; }
-      th, td { font-size: 10pt; line-height: 1.25; padding: 2px 3px; text-align: center;
-               vertical-align: middle; white-space: pre-wrap; overflow-wrap: anywhere; }
-      th { font-weight: 700; }
-    </style>${excelPageSetup}</head><body>${table}</body></html>`;
-  const blob = new Blob([html], { type: "application/vnd.ms-excel;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
 export default function App({ lockedPortal = false }: { lockedPortal?: boolean } = {}) {
   const initialPortal = useMemo(
     () => parsePortalParams(window.location.search, window.location.pathname),
@@ -462,7 +392,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   );
   const [scheduleSubtitle, setScheduleSubtitle] = useLocalStorageState(
     "pharmacy-app-schedule-subtitle",
-    "휴가자 연차 2명"
+    "연차 2명"
   );
   const [scheduleCellEdits, setScheduleCellEdits] = useLocalStorageState<Record<string, string>>(
     "pharmacy-app-schedule-cell-edits",
@@ -491,6 +421,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     Record<string, boolean>
   >("pharmacy-app-pharmacist-result-finalized", {});
   const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
+  const [adminEmails, setAdminEmails] = useState<string[]>([]);
   const [authLoading, setAuthLoading] = useState(() => isFirebaseConfigured());
   const [publishedPortalSheet, setPublishedPortalSheet] = useState<ReturnType<
     typeof buildStaffWorkResultSheet
@@ -542,7 +473,11 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   }, [firebaseReady]);
 
   useEffect(() => {
-    if (!firebaseReady || !authUser) return;
+    if (!firebaseReady || !authUser) {
+      setAdminEmails([]);
+      return;
+    }
+    const unsubAdmins = subscribeAdminEmails(setAdminEmails);
     const unsubConf = subscribeConfirmations((cloudConfirmations) => {
       setWorkConfirmations((current) => ({ ...current, ...cloudConfirmations }));
     });
@@ -560,11 +495,16 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       });
     });
     return () => {
+      unsubAdmins();
       unsubConf();
       unsubMappings();
       unsubReqs();
     };
   }, [authUser, firebaseReady, setPortalRequests, setStaffEmailMappings, setWorkConfirmations]);
+
+  const isAdminUser = Boolean(
+    authUser && adminEmails.includes(normalizeEmail(authUser.email))
+  );
 
   useEffect(() => {
     if (appStorage.getItem(nightPharmacistAugustRuleMigrationKey) === "applied") return;
@@ -1210,10 +1150,17 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   }, [appliedPortalRequestIds, portalRequests, setAppliedPortalRequestIds, setWorkResultByMonth]);
 
   async function handleSubmitPortalRequest(request: ScheduleChangeRequest) {
-    setPortalRequests((current) => [request, ...current]);
-    if (request.group === "staff" && request.status === "approved") {
+    const enrichedRequest: ScheduleChangeRequest = authUser
+      ? {
+          ...request,
+          createdByEmail: authUser.email,
+          createdByUid: authUser.uid
+        }
+      : request;
+    setPortalRequests((current) => [enrichedRequest, ...current]);
+    if (enrichedRequest.group === "staff" && enrichedRequest.status === "approved") {
       setWorkResultByMonth((current) => {
-        const existing = current[request.monthKey] ?? {
+        const existing = current[enrichedRequest.monthKey] ?? {
           cells: {},
           nightOverrides: {},
           note: "",
@@ -1221,17 +1168,16 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
         };
         return {
           ...current,
-          [request.monthKey]: applyApprovedStaffRequestToMonthEdits(existing, request)
+          [enrichedRequest.monthKey]: applyApprovedStaffRequestToMonthEdits(
+            existing,
+            enrichedRequest
+          )
         };
       });
-      setAppliedPortalRequestIds((current) => ({ ...current, [request.id]: true }));
+      setAppliedPortalRequestIds((current) => ({ ...current, [enrichedRequest.id]: true }));
     }
     if (firebaseReady && authUser) {
-      await writePortalRequestToCloud({
-        ...request,
-        createdByEmail: authUser.email,
-        createdByUid: authUser.uid
-      });
+      await writePortalRequestToCloud(enrichedRequest);
     }
   }
 
@@ -1480,6 +1426,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
         firebaseReady={firebaseReady}
         authUser={authUser}
         authLoading={authLoading}
+        isAdmin={isAdminUser}
         onSignInGoogle={handleSignInGoogle}
         onSignOutGoogle={handleSignOutGoogle}
         emailMappings={staffEmailMappings}
@@ -1613,6 +1560,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
           <AssignmentTab
             year={year}
             month={month}
+            scheduleSubtitle={scheduleSubtitle}
             staffAssignments={staffAssignments}
             staffCellEdits={staffCellEdits}
             setStaffCellEdits={setStaffCellEdits}
@@ -1825,12 +1773,13 @@ function ScheduleTab({
       <div className="section-title row-title schedule-section-title">
         <div className="schedule-title-copy">
           <h2>{schedule.year}년 {String(schedule.month).padStart(2, "0")}월 근무표</h2>
-          <p className="schedule-subtitle-display">({scheduleSubtitle})</p>
+          <p className="schedule-subtitle-display">{formatAnnualLeaveSubtitle(scheduleSubtitle)}</p>
           <p className="schedule-description no-print">나이트 약사, 나이트 직원, 주말/공휴일 근무와 지정 일정을 주 단위로 표시합니다.</p>
           <label className="schedule-subtitle-editor no-print">
-            <span>근무표 부제</span>
+            <span>연차 인원 표시</span>
             <input readOnly={isViewerMode}
               type="text"
+              placeholder="예: 연차 2명"
               value={scheduleSubtitle}
               onChange={(event) => setScheduleSubtitle(event.currentTarget.value)}
             />
@@ -2062,6 +2011,7 @@ function ScheduleTab({
 function AssignmentTab({
   year,
   month,
+  scheduleSubtitle,
   staffAssignments,
   staffCellEdits,
   setStaffCellEdits,
@@ -2083,6 +2033,7 @@ function AssignmentTab({
 }: {
   year: number;
   month: number;
+  scheduleSubtitle: string;
   staffAssignments: ReturnType<typeof rotateStaffAssignments>;
   staffCellEdits: Record<string, string>;
   setStaffCellEdits: (value: Record<string, string>) => void;
@@ -2223,16 +2174,19 @@ function AssignmentTab({
     return cells;
   }
 
-  function exportAssignmentExcel() {
+  async function exportAssignmentExcel() {
     if (selectedView === "staff") {
-      downloadExcelFile(
-        `직원_업무분장_${year}-${String(month).padStart(2, "0")}.xls`,
-        `${year}년 ${month}월 직원 업무 분장`,
-        staffAssignmentColumns.map((column) => column.label),
-        staffAssignments.map((row, rowIndex) =>
+      await downloadAssignmentExcel({
+        filename: `직원_업무분장_${year}-${String(month).padStart(2, "0")}.xlsx`,
+        sheetName: "직원 업무분장",
+        title: `${year}년 ${month}월 직원 업무 분장`,
+        subtitle: scheduleSubtitle,
+        headers: staffAssignmentColumns.map((column) => column.label),
+        rows: staffAssignments.map((row, rowIndex) =>
           staffAssignmentColumns.map((column) => getStaffEditValue(row, rowIndex, column.key))
-        )
-      );
+        ),
+        columnWidths: [11, 10, 10, 22, 11, 11, 22, 14, 16, 16, 16]
+      });
       if (!isViewerMode) onStaffExport();
       return;
     }
@@ -2243,7 +2197,7 @@ function AssignmentTab({
         return [{ value, colSpan: pharmacistAssignment.columns.length }];
       }
 
-      const cells: ExcelExportCell[] = [];
+      const cells: AssignmentExcelCell[] = [];
       for (let index = 0; index < pharmacistAssignment.columns.length; index += 1) {
         const column = pharmacistAssignment.columns[index];
         const value = getPharmacistCellValue(row, column.key);
@@ -2263,22 +2217,30 @@ function AssignmentTab({
           }
         }
 
+        const isRedLunch =
+          (column.key === "lunchEarly" || column.key === "lunchLate") &&
+          !value.includes("추가/긴급") &&
+          /(7988|외래\/퇴원)/.test(value);
+
         cells.push({
           value: pharmacistCellDisplayValue(column.key, value),
-          colSpan
+          colSpan,
+          highlightRed: isRedLunch
         });
         index += colSpan - 1;
       }
       return cells;
     });
 
-    downloadExcelFile(
-      `약사_업무분장_${year}-${String(month).padStart(2, "0")}.xls`,
-      pharmacistAssignment.title,
-      pharmacistAssignment.columns.map((column) => column.label),
-      excelRows,
-      true
-    );
+    await downloadAssignmentExcel({
+      filename: `약사_업무분장_${year}-${String(month).padStart(2, "0")}.xlsx`,
+      sheetName: "약사 업무분장",
+      title: pharmacistAssignment.title,
+      subtitle: scheduleSubtitle,
+      headers: pharmacistAssignment.columns.map((column) => column.label),
+      rows: excelRows,
+      columnWidths: [12, 10, 28, 24, 15, 15, 30, 17, 20]
+    });
     if (!isViewerMode) onPharmacistExport();
   }
 
@@ -2312,9 +2274,16 @@ function AssignmentTab({
       </div>
 
       {selectedView === "staff" && (
-        <div className="assignment-single-panel">
-          <h3>직원 업무 분장</h3>
-          <p className="assignment-source-note">식사시간은 시 간 이름과 7:15~8:00 이름 목록에 따라 자동 배정됩니다.</p>
+        <div className="assignment-single-panel staff-assignment-panel">
+          <div className="assignment-print-header">
+            <h3>{year}년 {month}월 직원 업무 분장</h3>
+            {formatAnnualLeaveSubtitle(scheduleSubtitle) && (
+              <p className="assignment-leave-subtitle">
+                {formatAnnualLeaveSubtitle(scheduleSubtitle)}
+              </p>
+            )}
+          </div>
+          <p className="assignment-source-note no-print">식사시간은 시 간 이름과 7:15~8:00 이름 목록에 따라 자동 배정됩니다.</p>
           <table className="assignment-table staff-assignment-table">
             <thead>
               <tr>
@@ -2391,7 +2360,14 @@ function AssignmentTab({
       {selectedView === "pharmacist" && (
         <div className="assignment-single-panel pharmacist-assignment-panel">
           <div className="section-title row-title pharmacist-title-row">
-            <h3>{pharmacistAssignment.title}</h3>
+            <div className="assignment-print-header">
+              <h3>{pharmacistAssignment.title}</h3>
+              {formatAnnualLeaveSubtitle(scheduleSubtitle) && (
+                <p className="assignment-leave-subtitle">
+                  {formatAnnualLeaveSubtitle(scheduleSubtitle)}
+                </p>
+              )}
+            </div>
             <div className="row-actions no-print">
               {(isViewerMode || hasFinalizedPharmacistAssignment) && (
                 <button

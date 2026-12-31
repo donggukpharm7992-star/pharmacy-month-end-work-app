@@ -360,7 +360,9 @@ export function WorkResultTab({
     setStatusMessage("");
     try {
       const filename = await downloadStaffWorkResultExcel(sheet, leaveRows, schedule);
-      setStatusMessage(`"${filename}" 엑셀 파일을 다운로드했습니다.`);
+      setStatusMessage(
+        `"${filename}" 엑셀 파일을 다운로드했습니다. 엑셀에서 바로 인쇄하시면 A4 한 페이지에 맞춰 출력됩니다.`
+      );
     } catch {
       setStatusMessage("엑셀 파일 생성 중 오류가 발생했습니다.");
     } finally {
@@ -1004,7 +1006,7 @@ export function WorkResultTab({
                   disabled={downloadingExcel}
                   onClick={handleDownloadExcel}
                 >
-                  <Download size={15} /> {downloadingExcel ? "생성 중..." : "엑셀 다운로드"}
+                  <Download size={15} /> {downloadingExcel ? "생성 중..." : "엑셀 다운로드 후 인쇄"}
                 </button>
               </div>
             </div>
@@ -1311,12 +1313,12 @@ export function WorkResultTab({
                       <td key={`w-${item.day}`}>{item.working}</td>
                     ))}
                     <td colSpan={10} rowSpan={4} className="wr-memo-cell">
-                      <div className="wr-memo-label">특이사항 / 비고</div>
+                      <div className="wr-memo-label no-print">특이사항 / 비고 (인쇄 미포함)</div>
                       {isReadOnly ? (
-                        <div className="wr-memo-static">{sheet.note || "-"}</div>
+                        <div className="wr-memo-static no-print">{sheet.note || "-"}</div>
                       ) : (
                         <textarea
-                          className="wr-memo-input"
+                          className="wr-memo-input no-print"
                           rows={3}
                           value={sheet.note}
                           placeholder="예: 공가(예비군), 대체공휴일 근무, 나이트 트레이닝 등 특이사항"

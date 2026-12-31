@@ -9,6 +9,12 @@ export const scheduleDutyRows = [
   { id: "lowerMorningStaff", label: "08:00-12:00 직원", get: (day: ScheduleDay) => day.lowerMorningStaff.join("/") }
 ];
 
+export function formatAnnualLeaveSubtitle(subtitle: string): string {
+  const trimmed = subtitle.trim().replace(/^\((.*)\)$/, "$1").trim();
+  if (!trimmed) return "";
+  return trimmed.replace(/^휴가자\s+/, "");
+}
+
 export async function buildScheduleExcel(
   schedule: MonthSchedule,
   subtitle: string,
@@ -23,27 +29,36 @@ export async function buildScheduleExcel(
       orientation: "landscape",
       fitToPage: true,
       fitToWidth: 1,
-      fitToHeight: 1,
+      fitToHeight: 0,
       horizontalCentered: true,
-      margins: { left: 0.24, right: 0.24, top: 0.24, bottom: 0.24, header: 0, footer: 0 }
+      showGridLines: false,
+      margins: { left: 0.25, right: 0.25, top: 0.3, bottom: 0.3, header: 0, footer: 0 }
     }
   });
   sheet.columns = [{ width: 19 }, ...Array.from({ length: 7 }, () => ({ width: 22 }))];
+
+  // Row 1: 상단 큰 제목
   sheet.mergeCells("A1:H1");
   sheet.getCell("A1").value = `${schedule.year}년 ${String(schedule.month).padStart(2, "0")}월 근무표`;
-  sheet.getCell("A1").font = { name: "맑은 고딕", size: 18, bold: true };
-  sheet.getRow(1).height = 28;
+  sheet.getCell("A1").font = { name: "맑은 고딕", size: 22, bold: true };
+  sheet.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
+  sheet.getRow(1).height = 36;
+
+  // Row 2: 제목 하단 연차 인원 표시 (예: 연차 2명)
   sheet.mergeCells("A2:H2");
-  sheet.getCell("A2").value = `(${subtitle})`;
-  sheet.getCell("A2").font = { name: "맑은 고딕", size: 11 };
-  sheet.getRow(2).height = 20;
-  ["A1", "A2"].forEach((address) => {
-    sheet.getCell(address).alignment = { horizontal: "center", vertical: "middle" };
-  });
+  sheet.getCell("A2").value = formatAnnualLeaveSubtitle(subtitle);
+  sheet.getCell("A2").font = { name: "맑은 고딕", size: 13, bold: true, color: { argb: "FF334155" } };
+  sheet.getCell("A2").alignment = { horizontal: "center", vertical: "middle" };
+  sheet.getRow(2).height = 22;
+
+  // Row 3: 제목과 표 사이 여백
+  sheet.mergeCells("A3:H3");
+  sheet.getRow(3).height = 14;
 
   const weeks = buildScheduleWeeks(schedule);
-  const blockHeight = 620 / weeks.length;
-  for (const week of weeks) {
+  const firstPageWeekCount = weeks.length <= 4 ? 2 : 3;
+
+  weeks.forEach((week, weekIdx) => {
     const header = sheet.addRow(["근무시간", "월", "화", "수", "목", "금", "토", "일"]);
     const dates = sheet.addRow([
       `${schedule.month}월 ${week.index + 1}주`,
@@ -58,16 +73,19 @@ export async function buildScheduleExcel(
       ...week.days.map((day) => [day?.holidayName, ...day?.events.map((event) => event.title) ?? []].filter(Boolean).join("\n") || null)
     ]);
     const eventLines = Math.max(1, ...week.days.map((day) => (day?.events.length ?? 0) + (day?.holidayName ? 1 : 0)));
-    const eventHeight = Math.max(blockHeight * 0.18, eventLines * 11);
-    const ordinaryHeight = (blockHeight - eventHeight) / 8;
+    const eventHeight = Math.max(24, eventLines * 14);
     for (const row of [header, dates, ...duties, events]) {
-      row.height = row === events ? eventHeight : ordinaryHeight;
+      row.height = row === events ? eventHeight : row === header || row === dates ? 22 : 21;
       for (let index = 1; index <= 8; index += 1) {
         const cell = row.getCell(index);
         const day = week.days[index - 2];
         const offDay = day && (day.weekday === 0 || day.weekday === 6 || day.holiday);
         const background = row === header ? "EEF2F4" : index === 1 ? "FAFAFA" : !day ? "F5F6F6" : offDay ? "D9DDE0" : "FFFFFF";
-        cell.font = { name: "맑은 고딕", size: 10, bold: row === header || row === dates || row === events || index === 1 };
+        cell.font = {
+          name: "맑은 고딕",
+          size: row === events ? 10.5 : 11,
+          bold: row === header || row === dates || row === events || index === 1
+        };
         cell.alignment = { horizontal: "center", vertical: "middle", wrapText: row === events, shrinkToFit: row !== events };
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${background}` } };
         const edge = { style: "thin" as const, color: { argb: "FF66717A" } };
@@ -75,7 +93,12 @@ export async function buildScheduleExcel(
         cell.numFmt = "@";
       }
     }
-  }
+
+    // 주 단위가 잘리지 않도록 A4 페이지 분할 삽입 (4주: 2+2, 5주: 3+2, 6주: 3+3)
+    if (weekIdx + 1 === firstPageWeekCount && weekIdx + 1 < weeks.length) {
+      events.addPageBreak();
+    }
+  });
   sheet.pageSetup.printArea = `A1:H${sheet.rowCount}`;
   return workbook;
 }

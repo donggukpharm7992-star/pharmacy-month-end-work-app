@@ -15,22 +15,25 @@ describe("schedule Excel export", () => {
     const sheet = reloaded.getWorksheet("약제팀 근무표")!;
 
     expect(sheet.getCell("A1").value).toBe("2026년 11월 근무표");
-    expect(sheet.getCell("A2").value).toBe("(휴가자 연차 2명)");
+    expect(sheet.getCell("A1").font?.size).toBe(22);
+    expect(sheet.getCell("A2").value).toBe("연차 2명");
+    expect(sheet.getCell("A3").value).toBeNull();
+    expect(sheet.getRow(3).height).toBe(14);
     expect(sheet.getCell("A1").isMerged).toBe(true);
-    expect(sheet.pageSetup).toMatchObject({ paperSize: 9, orientation: "landscape", fitToWidth: 1, fitToHeight: 1 });
+    expect(sheet.pageSetup).toMatchObject({ paperSize: 9, orientation: "landscape", fitToWidth: 1, fitToHeight: 0 });
     expect(sheet.pageSetup.printArea).toBe(`A1:H${sheet.rowCount}`);
     expect(sheet.getColumn(1).width).toBe(19);
     expect(sheet.getColumn(2).width).toBe(22);
-    // November 7 is Saturday in the second screen week: date row 13, day-duty row 17.
-    const edited = sheet.getCell("G17");
+    // November 7 is Saturday in the second screen week: spacer row 3 shifts date row to 14, day-duty row to 18.
+    const edited = sheet.getCell("G18");
     expect(edited.value).toBe("수기약사/이승현");
     expect(edited.fill).toMatchObject({ fgColor: { argb: "FFD9DDE0" } });
     expect(edited.border.bottom?.style).toBe("thin");
-    expect(sheet.getCell("H19").value).toBeNull();
+    expect(sheet.getCell("H20").value).toBeNull();
 
-    const unchanged = sheet.getCell("F17").value;
+    const unchanged = sheet.getCell("F18").value;
     edited.value = "게시용 수정 이름";
-    expect(sheet.getCell("F17").value).toBe(unchanged);
+    expect(sheet.getCell("F18").value).toBe(unchanged);
     sheet.eachRow((row) => row.eachCell((cell) => expect(cell.type).not.toBe(ExcelJS.ValueType.Formula)));
     expect(JSON.stringify({ schedule, edits })).toBe(before);
   }, 30000);
