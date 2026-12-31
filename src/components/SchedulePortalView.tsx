@@ -32,6 +32,7 @@ import {
 } from "../domain/workConfirmation";
 import {
   ROLE_LABELS,
+  StaffAnnualLeaveRow,
   StaffWorkResultRow,
   StaffWorkResultSheet,
   StaffWorkRole,
@@ -40,16 +41,21 @@ import {
 import { AuthUserSummary } from "../firebaseSync";
 import { scheduleDutyRows } from "../scheduleExcel";
 
+type PortalViewTab = "schedule" | "workResult" | "annualLeave";
+
 type SchedulePortalViewProps = {
   schedule: MonthSchedule;
   scheduleSubtitle: string;
   scheduleCellEdits: Record<string, string>;
   workResultSheet: StaffWorkResultSheet;
+  leaveRows: StaffAnnualLeaveRow[];
   nightStaffNames: string[];
   dayStaffNames: string[];
   pharmacistNames: string[];
   requests: ScheduleChangeRequest[];
   onSubmitRequest: (request: ScheduleChangeRequest) => void;
+  onApproveSwapRequest: (request: ScheduleChangeRequest, approverName: string) => void;
+  onRejectSwapRequest: (requestId: string) => void;
   onMoveMonth: (direction: -1 | 1) => void;
   onReturnAdmin: () => void;
   firebaseReady: boolean;
@@ -70,11 +76,14 @@ export function SchedulePortalView({
   scheduleSubtitle,
   scheduleCellEdits,
   workResultSheet,
+  leaveRows,
   nightStaffNames,
   dayStaffNames,
   pharmacistNames,
   requests,
   onSubmitRequest,
+  onApproveSwapRequest,
+  onRejectSwapRequest,
   onMoveMonth,
   onReturnAdmin,
   firebaseReady,
@@ -102,6 +111,7 @@ export function SchedulePortalView({
   const [selectedBindMemberId, setSelectedBindMemberId] = useState("");
   const [confirmBusyId, setConfirmBusyId] = useState("");
   const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [activePortalTab, setActivePortalTab] = useState<PortalViewTab>("schedule");
 
   const isKakaoInApp =
     typeof navigator !== "undefined" && /KAKAOTALK/i.test(navigator.userAgent);
@@ -188,6 +198,18 @@ export function SchedulePortalView({
     [monthKey, requests]
   );
 
+  // 로그인한 본인(연결된 직원 이름)이 대신할 사람(교대 대상자)으로 지정된 대기 중 당직/나이트 변경 요청
+  const pendingSwapRequestsForMe = useMemo(() => {
+    if (!myMapping) return [];
+    const myName = myMapping.memberName.trim();
+    return monthRequests.filter(
+      (r) =>
+        r.status === "pending" &&
+        (r.requestType === "duty_swap" || r.requestType === "night_change") &&
+        r.swapTargetName?.trim() === myName
+    );
+  }, [monthRequests, myMapping]);
+
   const effectiveDateKey = dateKey.startsWith(monthKey) ? dateKey : defaultDate;
   const needsSwapTarget =
     requestType === "duty_swap" || requestType === "night_change";
@@ -207,8 +229,8 @@ export function SchedulePortalView({
   );
 
   const dailyOverlay = useMemo(
-    () => buildDailyPortalOverlay(schedule, workResultSheet, requests),
-    [requests, schedule, workResultSheet]
+    () => buildDailyPortalOverlay(schedule, workResultSheet, requests, scheduleCellEdits),
+    [requests, schedule, scheduleCellEdits, workResultSheet]
   );
 
   const isBlockedWithoutReason =
@@ -414,6 +436,89 @@ export function SchedulePortalView({
         )}
       </section>
 
+      {pendingSwapRequestsForMe.length > 0 && (
+        <section className="panel portal-swap-inbox" role="region" aria-label="나에게 온 당직 변경 승인 요청">
+          <div className="portal-swap-inbox-head">
+            <strong>
+              나에게 온 당직·나이트 변경 승인 요청 ({pendingSwapRequestsForMe.length}건)
+            </strong>
+            <span>아래에서 &lsquo;당직 변경 승인&rsquo;을 누르면 즉시 근무표와 결과표에 반영됩니다.</span>
+          </div>
+          <ul className="portal-swap-inbox-list">
+            {pendingSwapRequestsForMe.map((req) => (
+              <li key={`swap-me-${req.id}`} className="portal-swap-inbox-item">
+                <div>
+                  <strong>
+                    {req.dateKey} · {PORTAL_REQUEST_TYPE_LABELS[req.requestType]}
+                  </strong>
+                  <span>
+                    {req.requesterName} → <strong>{req.swapTargetName}</strong>
+                    {req.reason ? ` (${req.reason})` : ""}
+                  </span>
+                </div>
+                <div className="portal-swap-inbox-actions">
+                  <button
+                    type="button"
+                    className="wr-approve-btn"
+                    onClick={() => {
+                      onApproveSwapRequest(req, myMapping?.memberName ?? authUser?.displayName ?? "");
+                      setFeedback(
+                        `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되어 근무표와 결과표에 즉시 반영되었습니다!`
+                      );
+                    }}
+                  >
+                    <CheckCircle2 size={14} /> 당직 변경 승인
+                  </button>
+                  <button
+                    type="button"
+                    className="wr-reject-btn"
+                    onClick={() => {
+                      onRejectSwapRequest(req.id);
+                      setFeedback(`[${req.dateKey}] 당직 변경 요청을 거절했습니다.`);
+                    }}
+                  >
+                    거절
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <div className="portal-view-bar">
+        <div className="portal-view-tabs" role="tablist" aria-label="포털 화면 전환">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePortalTab === "schedule"}
+            className={`portal-view-tab-btn ${activePortalTab === "schedule" ? "active" : ""}`}
+            onClick={() => setActivePortalTab("schedule")}
+          >
+            근무표
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePortalTab === "workResult"}
+            className={`portal-view-tab-btn ${activePortalTab === "workResult" ? "active" : ""}`}
+            onClick={() => setActivePortalTab("workResult")}
+          >
+            근무결과표
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePortalTab === "annualLeave"}
+            className={`portal-view-tab-btn ${activePortalTab === "annualLeave" ? "active" : ""}`}
+            onClick={() => setActivePortalTab("annualLeave")}
+          >
+            연차 현황
+          </button>
+        </div>
+      </div>
+
+      {activePortalTab === "schedule" && (
       <div className="portal-layout">
         <section className="panel portal-form-panel">
           <h2>휴가 · 당직 · 근무 변경 신청</h2>
@@ -594,13 +699,35 @@ export function SchedulePortalView({
                     <div className="portal-req-meta">
                       <span className={`portal-status-pill ${req.status}`}>
                         {req.status === "pending"
-                          ? "승인 대기"
+                          ? req.swapTargetName &&
+                            (req.requestType === "duty_swap" || req.requestType === "night_change")
+                            ? `${req.swapTargetName} 승인 대기`
+                            : "승인 대기"
                           : req.status === "approved"
                             ? req.autoApproved
                               ? "자동 승인"
-                              : "승인 완료"
+                              : req.approvedByName
+                                ? `${req.approvedByName} 승인`
+                                : "승인 완료"
                             : "반려"}
                       </span>
+                      {req.status === "pending" &&
+                        myMapping &&
+                        req.swapTargetName?.trim() === myMapping.memberName.trim() &&
+                        (req.requestType === "duty_swap" || req.requestType === "night_change") && (
+                          <button
+                            type="button"
+                            className="wr-approve-btn"
+                            onClick={() => {
+                              onApproveSwapRequest(req, myMapping.memberName);
+                              setFeedback(
+                                `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되었습니다!`
+                              );
+                            }}
+                          >
+                            <CheckCircle2 size={13} /> 당직 변경 승인
+                          </button>
+                        )}
                       {!firebaseReady && req.status === "pending" && (
                         <button
                           type="button"
@@ -665,27 +792,46 @@ export function SchedulePortalView({
                             ? scheduleCellEdits[`${day.dateKey}:${duty.id}`] ?? duty.get(day)
                             : "";
                           const isOff = day && (day.weekday === 0 || day.weekday === 6 || day.holiday);
-                          const dutyChanges = day
-                            ? dailyOverlay[day.dateKey]?.dutyChangesByRowId[duty.id] ?? []
-                            : [];
+                          const dutyChange = day
+                            ? dailyOverlay[day.dateKey]?.dutyChangesByRowId[duty.id]
+                            : undefined;
+                          const struckSet = new Set(dutyChange?.struckNames ?? []);
+                          const parts = value ? value.split("/") : [];
                           return (
                             <td
                               key={day ? `${day.dateKey}-${duty.id}` : `empty-${week.index}-${duty.id}-${idx}`}
                               className={isOff ? "off-day-cell" : ""}
                             >
-                              {value && <div>{value}</div>}
-                              {dutyChanges.map((changeText) => (
-                                <div key={changeText} className="portal-duty-changed">
-                                  → {changeText}
+                              {value && (
+                                <div>
+                                  {parts.map((part, pIdx) => {
+                                    const trimmed = part.trim();
+                                    const isStruck = struckSet.has(trimmed);
+                                    return (
+                                      <span key={`${pIdx}-${part}`}>
+                                        {pIdx > 0 ? "/" : ""}
+                                        {isStruck ? (
+                                          <span className="duty-name-struck">{part}</span>
+                                        ) : (
+                                          part
+                                        )}
+                                      </span>
+                                    );
+                                  })}
                                 </div>
-                              ))}
+                              )}
+                              {dutyChange?.addedNames.length ? (
+                                <div className="portal-duty-changed">
+                                  {dutyChange.addedNames.join("/")}
+                                </div>
+                              ) : null}
                             </td>
                           );
                         })}
                       </tr>
                     ))}
                     <tr className="portal-leave-row">
-                      <td className="time-col">연차 / 반차</td>
+                      <td className="time-col">휴가</td>
                       {week.days.map((day, idx) => {
                         const ov = day ? dailyOverlay[day.dateKey] : undefined;
                         return (
@@ -701,6 +847,11 @@ export function SchedulePortalView({
                             {ov?.halfNames.map((name) => (
                               <span key={`h-${name}`} className="portal-leave-chip half">
                                 반: {name}
+                              </span>
+                            ))}
+                            {ov?.otherLeaves.map((item) => (
+                              <span key={`o-${item.code}-${item.name}`} className="portal-leave-chip other">
+                                {item.code}: {item.name}
                               </span>
                             ))}
                           </td>
@@ -743,15 +894,17 @@ export function SchedulePortalView({
           </div>
         </section>
       </div>
+      )}
 
-      {/* 하단: 직원 근무 결과표 (본인 확인란 포함) */}
+      {/* 근무결과표 탭: 직원 근무 결과표 (나이트 정산 시간 + 본인 확인란 포함) */}
+      {activePortalTab === "workResult" && (
       <section className="panel portal-work-result-panel">
         <div className="section-title">
           <h2>
             {workResultSheet.year}년 ({workResultSheet.month})월 직원 근무 결과표 · 본인 확인
           </h2>
           <p>
-            본인 근태 내역을 확인한 뒤 우측 <strong>직원 확인</strong> 칸에서{" "}
+            본인 근태 내역 및 나이트 정산 시간을 확인한 뒤 우측 <strong>직원 확인</strong> 칸에서{" "}
             <strong>본인 확인</strong>을 눌러주세요. 확인 후 근무 내용이 수정되면 자동으로{" "}
             <strong>재확인 필요</strong>로 표시됩니다.
           </p>
@@ -782,7 +935,7 @@ export function SchedulePortalView({
                 <th rowSpan={2} className="col-sum">반</th>
                 <th rowSpan={2} className="col-sum">HD</th>
                 <th rowSpan={2} className="col-sum">N</th>
-                <th rowSpan={2} className="col-night">산정일수</th>
+                <th colSpan={6} className="col-night-group">나이트 정산 (11h / ÷8 올림)</th>
                 <th rowSpan={2} className="col-confirm">직원 확인</th>
               </tr>
               <tr>
@@ -798,6 +951,12 @@ export function SchedulePortalView({
                     </th>
                   );
                 })}
+                <th className="col-night">근무시간</th>
+                <th className="col-night">전월이월</th>
+                <th className="col-night">연장</th>
+                <th className="col-night">합계</th>
+                <th className="col-night">산정일수</th>
+                <th className="col-night">부족시간</th>
               </tr>
             </thead>
             <tbody>
@@ -840,8 +999,23 @@ export function SchedulePortalView({
                     <td className="col-sum">{isNight ? "" : row.summary.half || "·"}</td>
                     <td className="col-sum">{isNight ? "" : row.summary.hd || "·"}</td>
                     <td className="col-sum bold">{row.summary.night || (isNight ? "" : "·")}</td>
+                    <td className="col-night">
+                      {row.nightSettlement ? row.nightSettlement.workHours : ""}
+                    </td>
+                    <td className="col-night">
+                      {row.nightSettlement ? row.nightSettlement.prevCarryover : ""}
+                    </td>
+                    <td className="col-night">
+                      {row.nightSettlement ? row.nightSettlement.overtimeHours : ""}
+                    </td>
+                    <td className="col-night">
+                      {row.nightSettlement ? row.nightSettlement.totalHours : ""}
+                    </td>
                     <td className="col-night col-night-days">
                       {row.nightSettlement ? row.nightSettlement.calculatedWorkDays : ""}
+                    </td>
+                    <td className="col-night">
+                      {row.nightSettlement ? row.nightSettlement.shortageHours : ""}
                     </td>
                     <td className="col-confirm">
                       {isMyRow && status.state !== "confirmed" ? (
@@ -880,6 +1054,74 @@ export function SchedulePortalView({
           </table>
         </div>
       </section>
+      )}
+
+      {/* 연차 현황 탭 */}
+      {activePortalTab === "annualLeave" && (
+      <section className="panel portal-work-result-panel">
+        <div className="section-title">
+          <h2>
+            {workResultSheet.year}년 {workResultSheet.month}월 직원 연차 현황
+          </h2>
+          <p>
+            입사 1개월마다 1개 발생(1년 미만 최대 11개), 1년 경과 시 15개 발생(퇴사 시까지 총 26개 고정).
+            나이트(N) 직원은 연차 표기를 비워둡니다.
+          </p>
+        </div>
+
+        <div className="wr-table-scroll">
+          <table className="wr-leave-table">
+            <thead>
+              <tr>
+                <th>NO</th>
+                <th>구분</th>
+                <th>이 름</th>
+                <th>입사일</th>
+                <th>근속</th>
+                <th>발생 기준</th>
+                <th>발생 연차</th>
+                <th>전월 누적사용</th>
+                <th>당월 사용</th>
+                <th>잔여 연차</th>
+              </tr>
+            </thead>
+            <tbody>
+              {leaveRows.map((row) => {
+                const isNight = row.isNight;
+                const isMyRow = Boolean(myMapping && myMapping.memberId === row.member.id);
+                const rowClass = [
+                  isMyRow ? "wr-my-row" : "",
+                  row.milestoneAlert === "month2" ? "wr-milestone-month2" : "",
+                  row.milestoneAlert === "month11" ? "wr-milestone-month11" : ""
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return (
+                  <tr key={`pl-${row.member.id}`} className={rowClass}>
+                    <td className="center">{row.no}</td>
+                    <td className="center">{ROLE_LABELS[row.member.role]}</td>
+                    <td className="center bold">{row.member.name}</td>
+                    <td className="center">{row.hireDate || "-"}</td>
+                    <td className="center">{row.tenureLabel || "-"}</td>
+                    <td className="left">{isNight ? "" : row.stageLabel}</td>
+                    <td className="center bold">{isNight ? "" : (row.accruedDays ?? "")}</td>
+                    <td className="center">{isNight ? "" : (row.priorUsedDays ?? "")}</td>
+                    <td
+                      className={`center ${!isNight && (row.currentMonthUsedDays ?? 0) > 0 ? "wr-used-cell" : ""}`}
+                    >
+                      {isNight ? "" : (row.currentMonthUsedDays ?? 0)}
+                    </td>
+                    <td className="center bold wr-remaining-cell">
+                      {isNight ? "" : (row.remainingDays ?? "")}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      )}
     </div>
   );
 }

@@ -62,21 +62,26 @@ rules_version = '2';
 //      - id: string (required, immutable on update, == requestId, 1..128 chars)
 //      - monthKey: string (required, immutable on update, matches YYYY-MM)
 //      - group: string (required, immutable on update, "staff" | "pharmacist")
-//      - staffRole: string | null (optional, "N" | "D")
+//      - staffRole: string | null (optional, "N" | "D"; immutable on swap-target update)
 //      - requesterName: string (required, immutable on update, 1..40 chars)
-//      - swapTargetName: string | null (optional, <= 40 chars)
+//      - swapTargetName: string | null (optional, <= 40 chars; immutable on swap-target update)
 //      - dateKey: string (required, immutable on update, 1..32 chars)
 //      - requestType: string (required, immutable on update, 1..60 chars)
-//      - reason: string (required, 0..300 chars)
+//      - reason: string (required, 0..300 chars; immutable on swap-target update)
 //      - status: string (required, "pending" | "approved" | "rejected")
+//      - autoApproved: bool | null (optional; immutable on swap-target update)
 //      - createdAt: string (required, immutable on update, 1..40 chars)
 //      - createdByEmail: string | null (optional in schema, required on create, lowercase valid email, <= 120 chars)
 //      - createdByUid: string | null (optional in schema, required on create, 1..128 chars)
 //      - decidedAt: string | null (optional, <= 40 chars)
+//      - approvedByName: string | null (optional, <= 40 chars)
 //    Access:
 //      - Read: authenticated users
-//      - Create: authenticated user with status == "pending", own uid, own lowercase email
-//      - Update / Delete: admin only
+//      - Create: authenticated user with own uid, own lowercase email, and either status == "pending"
+//        or autoApproved == true for requestType in ["annual", "half"]
+//      - Update: admin OR designated swap target employee (staffEmailMappings/{userEmail()}.memberName == swapTargetName)
+//        transitioning a pending duty_swap/night_change request to approved/rejected
+//      - Delete: admin only
 //
 // ===============================================================
 
@@ -158,6 +163,17 @@ service cloud.firestore {
              request.auth.uid == data.confirmedByUid &&
              exists(/databases/$(database)/documents/staffEmailMappings/$(userEmail())) &&
              get(/databases/$(database)/documents/staffEmailMappings/$(userEmail())).data.memberId == data.memberId;
+    }
+
+    function isSwapTargetApprover() {
+      return isAuthenticatedWithEmail() &&
+             resource.data.status == 'pending' &&
+             resource.data.requestType in ['duty_swap', 'night_change'] &&
+             'swapTargetName' in resource.data &&
+             resource.data.swapTargetName is string &&
+             resource.data.swapTargetName.size() > 0 &&
+             exists(/databases/$(database)/documents/staffEmailMappings/$(userEmail())) &&
+             get(/databases/$(database)/documents/staffEmailMappings/$(userEmail())).data.memberName == resource.data.swapTargetName;
     }
 
     // ===============================================================
@@ -251,7 +267,8 @@ service cloud.firestore {
                'createdAt',
                'createdByEmail',
                'createdByUid',
-               'decidedAt'
+               'decidedAt',
+               'approvedByName'
              ]) &&
              isNonEmptyString(data.id, 128) &&
              data.id == requestId &&
@@ -268,7 +285,8 @@ service cloud.firestore {
              isNonEmptyString(data.createdAt, 40) &&
              (!('createdByEmail' in data) || data.createdByEmail == null || isValidLowercaseEmail(data.createdByEmail)) &&
              isValidOptionalString(data, 'createdByUid', 1, 128) &&
-             isValidOptionalString(data, 'decidedAt', 0, 40);
+             isValidOptionalString(data, 'decidedAt', 0, 40) &&
+             isValidOptionalString(data, 'approvedByName', 0, 40);
     }
 
     // ===============================================================
@@ -346,6 +364,9 @@ service cloud.firestore {
                            (!('decidedAt' in request.resource.data) ||
                             request.resource.data.decidedAt == null ||
                             request.resource.data.decidedAt == '') &&
+                           (!('approvedByName' in request.resource.data) ||
+                            request.resource.data.approvedByName == null ||
+                            request.resource.data.approvedByName == '') &&
                            (!('autoApproved' in request.resource.data) ||
                             request.resource.data.autoApproved == null ||
                             request.resource.data.autoApproved == false)
@@ -357,19 +378,47 @@ service cloud.firestore {
                          )
                        );
 
-      allow update: if isAdmin() &&
-                       isValidPortalRequest(request.resource.data, requestId) &&
-                       areImmutableFieldsUnchanged([
-                         'id',
-                         'monthKey',
-                         'group',
-                         'requesterName',
-                         'dateKey',
-                         'requestType',
-                         'createdAt',
-                         'createdByEmail',
-                         'createdByUid'
-                       ]);
+      allow update: if isValidPortalRequest(request.resource.data, requestId) &&
+                       (
+                         (
+                           isAdmin() &&
+                           areImmutableFieldsUnchanged([
+                             'id',
+                             'monthKey',
+                             'group',
+                             'requesterName',
+                             'dateKey',
+                             'requestType',
+                             'createdAt',
+                             'createdByEmail',
+                             'createdByUid'
+                           ])
+                         ) ||
+                         (
+                           isSwapTargetApprover() &&
+                           request.resource.data.status in ['approved', 'rejected'] &&
+                           areImmutableFieldsUnchanged([
+                             'id',
+                             'monthKey',
+                             'group',
+                             'staffRole',
+                             'requesterName',
+                             'swapTargetName',
+                             'dateKey',
+                             'requestType',
+                             'reason',
+                             'autoApproved',
+                             'createdAt',
+                             'createdByEmail',
+                             'createdByUid'
+                           ]) &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                             'status',
+                             'decidedAt',
+                             'approvedByName'
+                           ])
+                         )
+                       );
 
       allow delete: if isAdmin();
     }

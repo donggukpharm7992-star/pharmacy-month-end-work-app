@@ -36,6 +36,7 @@ export type ScheduleChangeRequest = {
   reason: string;
   status: PortalRequestStatus;
   autoApproved?: boolean;
+  approvedByName?: string;
   createdAt: string;
   decidedAt?: string;
 };
@@ -104,7 +105,9 @@ export function parsePortalParams(search: string): {
 
 export function applyApprovedStaffRequestToMonthEdits(
   current: MonthWorkResultEdits,
-  request: ScheduleChangeRequest
+  request: ScheduleChangeRequest,
+  schedule?: MonthSchedule,
+  scheduleCellEdits?: Record<string, string>
 ): MonthWorkResultEdits {
   if (request.group !== "staff") return current;
   const day = Number(request.dateKey.split("-")[2]);
@@ -112,22 +115,46 @@ export function applyApprovedStaffRequestToMonthEdits(
 
   const role: StaffWorkRole =
     request.staffRole ?? (request.requestType === "night_change" ? "N" : "D");
-  const requesterId = staffMemberId(role, request.requesterName);
+  const reqName = request.requesterName.trim();
+  const swapName = request.swapTargetName?.trim() ?? "";
+  const requesterId = staffMemberId(role, reqName);
   const code = requestTypeToAttendanceCode(request.requestType);
 
-  const nextCells: Record<string, string> = {
-    ...current.cells,
-    [workResultCellKey(requesterId, day)]: code
-  };
+  const nextCells: Record<string, string> = { ...current.cells };
 
-  // 당직 교대 또는 나이트 교대 시 상대방 셀도 자동 반영
-  if (request.swapTargetName && request.swapTargetName.trim()) {
-    const targetId = staffMemberId(role, request.swapTargetName.trim());
-    if (request.requestType === "duty_swap") {
-      nextCells[workResultCellKey(targetId, day)] = "off";
-    } else if (request.requestType === "night_change") {
-      nextCells[workResultCellKey(targetId, day)] = "";
+  // 당직 교대 또는 나이트 교대 시 원래 배정자가 누구인지 판단하여 정확히 교대 반영
+  if (swapName && (request.requestType === "duty_swap" || request.requestType === "night_change")) {
+    const targetId = staffMemberId(role, swapName);
+    let requesterIsOriginal = false;
+    if (schedule) {
+      const dayObj = schedule.days.find((d) => d.dateKey === request.dateKey);
+      if (dayObj) {
+        const targetRow =
+          request.requestType === "night_change"
+            ? "nightStaff"
+            : dayObj.weekday === 6
+              ? "morningStaff"
+              : "lowerMorningStaff";
+        const originalNames = getOriginalNamesForRow(dayObj, targetRow, scheduleCellEdits);
+        if (originalNames.includes(reqName) && !originalNames.includes(swapName)) {
+          requesterIsOriginal = true;
+        }
+      }
     }
+
+    if (requesterIsOriginal) {
+      // 원래 배정자(reqName)가 대신할 사람(swapName)을 지정한 경우: reqName -> off/빈칸, swapName -> HD/N
+      nextCells[workResultCellKey(requesterId, day)] =
+        request.requestType === "duty_swap" ? "off" : "";
+      nextCells[workResultCellKey(targetId, day)] = code;
+    } else {
+      // 대체 근무자(reqName)가 원래 배정자(swapName)와 교대 신청한 경우: reqName -> HD/N, swapName -> off/빈칸
+      nextCells[workResultCellKey(requesterId, day)] = code;
+      nextCells[workResultCellKey(targetId, day)] =
+        request.requestType === "duty_swap" ? "off" : "";
+    }
+  } else {
+    nextCells[workResultCellKey(requesterId, day)] = code;
   }
 
   // 특이사항 메모에 승인 내역 자동 추가 (공가/신입교육/교대 등)
@@ -311,21 +338,60 @@ export function evaluatePortalRequestApproval(options: {
   };
 }
 
+export type DutyCellChange = {
+  /** 원래 배정된 이름 중 취소선(가운데 가로줄)을 그어야 할 이름들 */
+  struckNames: string[];
+  /** 하단에 파란색으로 표시할 변경 인원 이름들 (이름만 깔끔하게) */
+  addedNames: string[];
+};
+
 export type DailyPortalOverlay = {
   annualNames: string[];
   halfNames: string[];
-  dutyChangesByRowId: Record<string, string[]>;
+  otherLeaves: { code: string; name: string }[];
+  dutyChangesByRowId: Record<string, DutyCellChange>;
 };
 
+function getOriginalNamesForRow(
+  day: ScheduleDay,
+  rowId: string,
+  scheduleCellEdits?: Record<string, string>
+): string[] {
+  const editKey = `${day.dateKey}:${rowId}`;
+  if (scheduleCellEdits && Object.prototype.hasOwnProperty.call(scheduleCellEdits, editKey)) {
+    return scheduleCellEdits[editKey]
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  switch (rowId) {
+    case "nightPharmacists":
+      return day.nightPharmacists.filter(Boolean);
+    case "nightStaff":
+      return day.nightStaff.filter(Boolean);
+    case "morningStaff":
+      return day.morningStaff.filter(Boolean);
+    case "dayPharmacists":
+      return day.dayPharmacists.filter(Boolean);
+    case "upperMorningPharmacists":
+      return day.upperMorningPharmacists.filter(Boolean);
+    case "lowerMorningStaff":
+      return day.lowerMorningStaff.filter(Boolean);
+    default:
+      return [];
+  }
+}
+
 /**
- * 포털 근무표 각 날짜 셀에 표시할:
- * 1) 당직/나이트 수정 인원 (원 당직 하단 파란색 표기용)
- * 2) 해당일 연차 · 반차 인원 (일별 하단 행 표기용)
+ * 근무표 각 날짜 셀에 표시할:
+ * 1) 당직/나이트 수정 인원 (원래 배정자 취소선 + 하단 파란색 변경 인원 이름만)
+ * 2) 해당일 휴가 인원 (연차·반차·병가·공가·육아휴직)
  */
 export function buildDailyPortalOverlay(
   schedule: MonthSchedule,
   workResultSheet: StaffWorkResultSheet,
-  requests: ScheduleChangeRequest[]
+  requests: ScheduleChangeRequest[],
+  scheduleCellEdits?: Record<string, string>
 ): Record<string, DailyPortalOverlay> {
   const monthKey = workResultMonthKey(schedule.year, schedule.month);
   const result: Record<string, DailyPortalOverlay> = {};
@@ -333,53 +399,96 @@ export function buildDailyPortalOverlay(
   for (const day of schedule.days) {
     const annualSet = new Set<string>();
     const halfSet = new Set<string>();
-    const dutyChangesByRowId: Record<string, string[]> = {};
+    const otherLeaveMap = new Map<string, { code: string; name: string }>();
+    const dutyChangeSets: Record<string, { struck: Set<string>; added: Set<string> }> = {};
 
     for (const row of workResultSheet.rows) {
       const code = row.days[day.day - 1];
       if (code === "연") annualSet.add(row.member.name);
       else if (code === "반") halfSet.add(row.member.name);
+      else if (code === "병" || code === "공" || code === "육") {
+        otherLeaveMap.set(`${code}:${row.member.name}`, { code, name: row.member.name });
+      }
     }
 
     const dayReqs = requests.filter(
       (r) => r.monthKey === monthKey && r.dateKey === day.dateKey && r.status === "approved"
     );
 
-    const pushDuty = (rowId: string, label: string) => {
-      if (!dutyChangesByRowId[rowId]) dutyChangesByRowId[rowId] = [];
-      if (!dutyChangesByRowId[rowId].includes(label)) {
-        dutyChangesByRowId[rowId].push(label);
+    const ensureDutySet = (rowId: string) => {
+      if (!dutyChangeSets[rowId]) {
+        dutyChangeSets[rowId] = { struck: new Set<string>(), added: new Set<string>() };
       }
+      return dutyChangeSets[rowId];
     };
 
     for (const req of dayReqs) {
+      const reqName = req.requesterName.trim();
+      const swapName = req.swapTargetName?.trim() ?? "";
+
       if (req.requestType === "annual") {
-        annualSet.add(req.requesterName);
+        annualSet.add(reqName);
       } else if (req.requestType === "half") {
-        halfSet.add(req.requesterName);
-      } else if (req.requestType === "night_change") {
-        const targetRow = req.group === "pharmacist" ? "nightPharmacists" : "nightStaff";
-        const label = req.swapTargetName
-          ? `${req.requesterName} (↔${req.swapTargetName})`
-          : `${req.requesterName} (변경)`;
-        pushDuty(targetRow, label);
-      } else if (req.requestType === "duty_assign" || req.requestType === "duty_swap") {
+        halfSet.add(reqName);
+      } else if (req.requestType === "sick") {
+        otherLeaveMap.set(`병:${reqName}`, { code: "병", name: reqName });
+      } else if (req.requestType === "official") {
+        otherLeaveMap.set(`공:${reqName}`, { code: "공", name: reqName });
+      } else if (
+        req.requestType === "night_change" ||
+        req.requestType === "duty_assign" ||
+        req.requestType === "duty_swap"
+      ) {
         let targetRow = "lowerMorningStaff";
-        if (req.group === "pharmacist") {
+        if (req.requestType === "night_change") {
+          targetRow = req.group === "pharmacist" ? "nightPharmacists" : "nightStaff";
+        } else if (req.group === "pharmacist") {
           targetRow = "dayPharmacists";
         } else {
           targetRow = day.weekday === 6 ? "morningStaff" : "lowerMorningStaff";
         }
-        const label = req.swapTargetName
-          ? `${req.requesterName} (↔${req.swapTargetName})`
-          : `${req.requesterName} (당직)`;
-        pushDuty(targetRow, label);
+
+        const originalNames = getOriginalNamesForRow(day, targetRow, scheduleCellEdits);
+        const bucket = ensureDutySet(targetRow);
+
+        if (swapName) {
+          if (originalNames.includes(reqName) && !originalNames.includes(swapName)) {
+            // 원래 배정자 본인이 교대 대상자를 지정해 신청한 경우 (예: 송현우 -> 김서훈)
+            bucket.struck.add(reqName);
+            bucket.added.add(swapName);
+          } else if (originalNames.includes(swapName) && !originalNames.includes(reqName)) {
+            // 대체 근무자가 원래 배정자를 지정해 신청한 경우 (예: 김서훈 -> 송현우)
+            bucket.struck.add(swapName);
+            bucket.added.add(reqName);
+          } else {
+            bucket.struck.add(swapName);
+            bucket.added.add(reqName);
+          }
+        } else {
+          // 교대 대상자 미지정 당직 입력/변경
+          if (originalNames.length === 1 && originalNames[0] !== reqName) {
+            bucket.struck.add(originalNames[0]);
+          }
+          if (!originalNames.includes(reqName)) {
+            bucket.added.add(reqName);
+          }
+        }
+      }
+    }
+
+    const dutyChangesByRowId: Record<string, DutyCellChange> = {};
+    for (const [rowId, sets] of Object.entries(dutyChangeSets)) {
+      const struckNames = Array.from(sets.struck);
+      const addedNames = Array.from(sets.added).filter((name) => !sets.struck.has(name));
+      if (struckNames.length > 0 || addedNames.length > 0) {
+        dutyChangesByRowId[rowId] = { struckNames, addedNames };
       }
     }
 
     result[day.dateKey] = {
       annualNames: Array.from(annualSet),
       halfNames: Array.from(halfSet),
+      otherLeaves: Array.from(otherLeaveMap.values()),
       dutyChangesByRowId
     };
   }

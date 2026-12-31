@@ -3392,8 +3392,14 @@ button:disabled {
 }
 
 /* =========================================================
-   포털 근무표 당직 수정(파란색) · 연차/반차 행 · 휴가금지 정책 안내
+   포털 · 근무표 당직 수정(취소선 + 파란색) · 휴가 행 · 휴가금지 정책 안내
    ========================================================= */
+.duty-name-struck {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  color: #7b8794;
+}
+
 .portal-duty-changed {
   margin-top: 2px;
   color: #1565c0;
@@ -3430,6 +3436,18 @@ button:disabled {
 .portal-leave-chip.half {
   background: #e3f2fd;
   color: #1565c0;
+}
+
+.portal-leave-chip.other {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.calendar-leave-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 2px;
 }
 
 .portal-event-row td {
@@ -3522,4 +3540,112 @@ button:disabled {
   border-radius: 999px;
   background: #ffe8d2;
   color: #8f3d00;
+}
+
+/* =========================================================
+   포털 상단 세그먼트 전환 버튼 (근무표 | 근무결과표 | 연차 현황)
+   ========================================================= */
+.portal-view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
+.portal-view-tabs {
+  display: inline-flex;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.portal-view-tab-btn {
+  border: none;
+  border-right: 1px solid #cbd5e1;
+  border-radius: 0;
+  background: #ffffff;
+  color: #475569;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 9px 18px;
+  min-height: 40px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.portal-view-tab-btn:last-child {
+  border-right: none;
+}
+
+.portal-view-tab-btn:hover {
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+.portal-view-tab-btn.active {
+  background: #edf2f7;
+  color: #0f172a;
+  font-weight: 800;
+}
+
+/* =========================================================
+   포털 나에게 온 당직 변경 승인 요청 배너
+   ========================================================= */
+.portal-swap-inbox {
+  border: 2px solid #2b6cb0;
+  background: #eff6ff;
+  margin-bottom: 12px;
+}
+
+.portal-swap-inbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.portal-swap-inbox-head strong {
+  color: #1e40af;
+  font-size: 14px;
+}
+
+.portal-swap-inbox-head span {
+  color: #3b5998;
+  font-size: 12px;
+}
+
+.portal-swap-inbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.portal-swap-inbox-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #bfdbfe;
+}
+
+.portal-swap-inbox-item > div:first-child {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.portal-swap-inbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }

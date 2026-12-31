@@ -83,6 +83,8 @@ import { WorkResultPrintTarget, WorkResultTab } from "./components/WorkResultTab
 import { SchedulePortalView } from "./components/SchedulePortalView";
 import {
   applyApprovedStaffRequestToMonthEdits,
+  buildDailyPortalOverlay,
+  DailyPortalOverlay,
   parsePortalParams,
   ScheduleChangeRequest
 } from "./domain/schedulePortal";
@@ -1049,6 +1051,28 @@ export default function App() {
     [mergedStaffLeaveProfiles, staffWorkResultSheet, workResultByMonth]
   );
 
+  const portalWorkResultSheet = publishedPortalSheet ?? staffWorkResultSheet;
+  const portalAnnualLeaveRows = useMemo(
+    () =>
+      buildAnnualLeaveRows({
+        sheet: portalWorkResultSheet,
+        profiles: mergedStaffLeaveProfiles,
+        workResultByMonth
+      }),
+    [mergedStaffLeaveProfiles, portalWorkResultSheet, workResultByMonth]
+  );
+
+  const dailyScheduleOverlay = useMemo(
+    () =>
+      buildDailyPortalOverlay(
+        schedule,
+        staffWorkResultSheet,
+        portalRequests,
+        scheduleCellEdits
+      ),
+    [portalRequests, schedule, scheduleCellEdits, staffWorkResultSheet]
+  );
+
   function updateCurrentMonthWorkResultEdits(
     updater: (current: MonthWorkResultEdits) => MonthWorkResultEdits
   ) {
@@ -1106,7 +1130,12 @@ export default function App() {
           note: "",
           finalized: false
         };
-        next[req.monthKey] = applyApprovedStaffRequestToMonthEdits(existing, req);
+        next[req.monthKey] = applyApprovedStaffRequestToMonthEdits(
+          existing,
+          req,
+          req.monthKey === currentWorkResultMonthKey ? schedule : undefined,
+          scheduleCellEdits
+        );
       }
       return next;
     });
@@ -1230,11 +1259,15 @@ export default function App() {
     });
   }
 
-  function handleApprovePortalRequest(request: ScheduleChangeRequest) {
+  function handleApprovePortalRequest(
+    request: ScheduleChangeRequest,
+    approvedByName?: string
+  ) {
     const decidedAt = new Date().toISOString();
     const updatedReq: ScheduleChangeRequest = {
       ...request,
       status: "approved",
+      approvedByName: approvedByName || authUser?.displayName || "관리자",
       decidedAt
     };
     setPortalRequests((current) =>
@@ -1245,19 +1278,40 @@ export default function App() {
     }
 
     if (request.group === "staff") {
-      setWorkResultByMonth((current) => {
-        const existing = current[request.monthKey] ?? {
-          cells: {},
-          nightOverrides: {},
-          note: "",
-          finalized: false
-        };
-        return {
-          ...current,
-          [request.monthKey]: applyApprovedStaffRequestToMonthEdits(existing, request)
-        };
-      });
+      const existing = workResultByMonth[request.monthKey] ?? {
+        cells: {},
+        nightOverrides: {},
+        note: "",
+        finalized: false
+      };
+      const nextMonthEdits = applyApprovedStaffRequestToMonthEdits(
+        existing,
+        request,
+        request.monthKey === currentWorkResultMonthKey ? schedule : undefined,
+        scheduleCellEdits
+      );
+      setWorkResultByMonth((current) => ({
+        ...current,
+        [request.monthKey]: nextMonthEdits
+      }));
       setAppliedPortalRequestIds((current) => ({ ...current, [request.id]: true }));
+
+      if (firebaseReady && authUser && request.monthKey === currentWorkResultMonthKey) {
+        const nextSheet = buildStaffWorkResultSheet({
+          schedule,
+          scheduleCellEdits,
+          nightStaffPositions: lists.nightStaffPositions,
+          weekendStaff: lists.weekendStaff,
+          monthEdits: nextMonthEdits,
+          prevCarryoverByMemberId,
+          profiles: mergedStaffLeaveProfiles
+        });
+        void publishWorkResultMonthToCloud(
+          currentWorkResultMonthKey,
+          nextSheet,
+          authUser.email
+        );
+      }
     }
   }
 
@@ -1323,12 +1377,17 @@ export default function App() {
         schedule={schedule}
         scheduleSubtitle={scheduleSubtitle}
         scheduleCellEdits={scheduleCellEdits}
-        workResultSheet={publishedPortalSheet ?? staffWorkResultSheet}
+        workResultSheet={portalWorkResultSheet}
+        leaveRows={portalAnnualLeaveRows}
         nightStaffNames={nightStaffNames}
         dayStaffNames={lists.weekendStaff}
         pharmacistNames={allPharmacistNames}
         requests={portalRequests}
         onSubmitRequest={handleSubmitPortalRequest}
+        onApproveSwapRequest={(req, approverName) =>
+          handleApprovePortalRequest(req, approverName)
+        }
+        onRejectSwapRequest={handleRejectPortalRequest}
         onMoveMonth={moveMonth}
         onReturnAdmin={() => {
           const url = new URL(window.location.href);
@@ -1412,9 +1471,9 @@ export default function App() {
         <section className={`calendar-panel print-page ${printCalendar ? "print-calendar" : ""}`}>
           <div className="section-title">
             <h1>{year}년 {month}월 업무 달력</h1>
-            <p>토요일, 일요일, 공휴일, 수기 입력 일정이 표시됩니다.</p>
+            <p>토요일, 일요일, 공휴일, 수기 입력 일정 및 승인된 휴가 현황이 표시됩니다.</p>
           </div>
-          <CalendarGrid cells={calendarCells} />
+          <CalendarGrid cells={calendarCells} dailyOverlay={dailyScheduleOverlay} />
         </section>
 
         {activeTab === "schedule" && (
@@ -1431,6 +1490,7 @@ export default function App() {
             setScheduleCellEdits={setScheduleCellEdits}
             nightPharmacistTurnDate={nightPharmacistTurnDate}
             setNightPharmacistTurnDate={setNightPharmacistTurnDate}
+            dailyOverlay={dailyScheduleOverlay}
             onPrint={() => printCurrent("landscape")}
           />
         )}
@@ -1561,7 +1621,13 @@ function TabButton({
   );
 }
 
-function CalendarGrid({ cells }: { cells: ReturnType<typeof buildMonthDays> }) {
+function CalendarGrid({
+  cells,
+  dailyOverlay
+}: {
+  cells: ReturnType<typeof buildMonthDays>;
+  dailyOverlay: Record<string, DailyPortalOverlay>;
+}) {
   return (
     <div className="calendar-grid">
       {["일", "월", "화", "수", "목", "금", "토"].map((day) => (
@@ -1575,6 +1641,13 @@ function CalendarGrid({ cells }: { cells: ReturnType<typeof buildMonthDays> }) {
           cell.weekday === 6 ? "sat" : "",
           cell.holidayName ? "holiday" : ""
         ].join(" ");
+        const ov = cell.dateKey ? dailyOverlay[cell.dateKey] : undefined;
+        const hasLeaves = Boolean(
+          ov &&
+            (ov.annualNames.length > 0 ||
+              ov.halfNames.length > 0 ||
+              ov.otherLeaves.length > 0)
+        );
         return (
           <div className={classes} key={cell.dateKey}>
             <strong>{cell.day}</strong>
@@ -1582,6 +1655,25 @@ function CalendarGrid({ cells }: { cells: ReturnType<typeof buildMonthDays> }) {
             {cell.events.map((event) => (
               <span className="event-pill" key={`${event.date}-${event.title}`}>{event.title}</span>
             ))}
+            {hasLeaves && ov && (
+              <div className="calendar-leave-row">
+                {ov.annualNames.map((name) => (
+                  <span key={`cal-a-${name}`} className="portal-leave-chip annual">
+                    연: {name}
+                  </span>
+                ))}
+                {ov.halfNames.map((name) => (
+                  <span key={`cal-h-${name}`} className="portal-leave-chip half">
+                    반: {name}
+                  </span>
+                ))}
+                {ov.otherLeaves.map((item) => (
+                  <span key={`cal-o-${item.code}-${item.name}`} className="portal-leave-chip other">
+                    {item.code}: {item.name}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         );
       })}
@@ -1602,6 +1694,7 @@ function ScheduleTab({
   setScheduleCellEdits,
   nightPharmacistTurnDate,
   setNightPharmacistTurnDate,
+  dailyOverlay,
   onPrint
 }: {
   compactForPrint: boolean;
@@ -1616,6 +1709,7 @@ function ScheduleTab({
   setScheduleCellEdits: (value: Record<string, string>) => void;
   nightPharmacistTurnDate: string;
   setNightPharmacistTurnDate: (value: string) => void;
+  dailyOverlay: Record<string, DailyPortalOverlay>;
   onPrint: () => void;
 }) {
   const [showLists, setShowLists] = useState(true);
@@ -1728,12 +1822,43 @@ function ScheduleTab({
                         day && (day.weekday === 0 || day.weekday === 6 || day.holiday) ? "date-highlight" : "",
                         value ? scheduleNameDensityClass(value) : ""
                       ].filter(Boolean).join(" ");
+                      const dutyChange = day
+                        ? dailyOverlay[day.dateKey]?.dutyChangesByRowId[row.id]
+                        : undefined;
+                      const struckSet = new Set(dutyChange?.struckNames ?? []);
+                      const hasDutyChange = Boolean(
+                        dutyChange &&
+                          (dutyChange.struckNames.length > 0 || dutyChange.addedNames.length > 0)
+                      );
+                      const parts = value ? value.split("/") : [];
                       return (
                         <td
                           key={`${week.index}-${row.id}-${index}`}
                           className={cellClasses}
                         >
-                          {editable ? (
+                          {hasDutyChange ? (
+                            <>
+                              {value && (
+                                <div>
+                                  {parts.map((part, pIdx) => (
+                                    <span key={`${pIdx}-${part}`}>
+                                      {pIdx > 0 ? "/" : ""}
+                                      {struckSet.has(part.trim()) ? (
+                                        <span className="duty-name-struck">{part}</span>
+                                      ) : (
+                                        part
+                                      )}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {dutyChange?.addedNames.length ? (
+                                <div className="portal-duty-changed">
+                                  {dutyChange.addedNames.join("/")}
+                                </div>
+                              ) : null}
+                            </>
+                          ) : editable ? (
                             <>
                               <input readOnly={isViewerMode}
                                 className="schedule-cell-input no-print"
@@ -1753,6 +1878,38 @@ function ScheduleTab({
                     })}
                   </tr>
                 ))}
+                <tr className="portal-leave-row">
+                  <td className="time-col">휴가</td>
+                  {week.days.map((day, index) => {
+                    const ov = day ? dailyOverlay[day.dateKey] : undefined;
+                    return (
+                      <td
+                        key={`leave-${week.index}-${index}`}
+                        className={
+                          day == null
+                            ? "blank-day"
+                            : `portal-leave-cell ${day.weekday === 0 || day.weekday === 6 || day.holiday ? "date-highlight" : ""}`
+                        }
+                      >
+                        {ov?.annualNames.map((name) => (
+                          <span key={`sa-${name}`} className="portal-leave-chip annual">
+                            연: {name}
+                          </span>
+                        ))}
+                        {ov?.halfNames.map((name) => (
+                          <span key={`sh-${name}`} className="portal-leave-chip half">
+                            반: {name}
+                          </span>
+                        ))}
+                        {ov?.otherLeaves.map((item) => (
+                          <span key={`so-${item.code}-${item.name}`} className="portal-leave-chip other">
+                            {item.code}: {item.name}
+                          </span>
+                        ))}
+                      </td>
+                    );
+                  })}
+                </tr>
                 <tr className="schedule-event-row">
                   <td className="time-col">일정</td>
                   {week.days.map((day, index) => (

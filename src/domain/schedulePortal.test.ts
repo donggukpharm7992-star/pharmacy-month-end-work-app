@@ -178,7 +178,7 @@ describe("schedulePortal helpers", () => {
     expect(firstHalf.existingHalfCount).toBe(0);
     expect(firstHalf.decision).toBe("auto_approve");
 
-    // 5. 포털 근무표 오버레이: 연차·당직 수정 인원 표시
+    // 5. 포털 근무표 오버레이: 연차·당직 수정 인원 표시 (원 배정자 취소선 + 변경 인원 이름만)
     const approvedSwap: ScheduleChangeRequest = {
       id: "req-swap-1",
       monthKey: "2026-12",
@@ -194,6 +194,7 @@ describe("schedulePortal helpers", () => {
     };
     const overlay = buildDailyPortalOverlay(schedule, sheet, [approvedAnnual, approvedSwap]);
     expect(overlay[normalDay.dateKey].annualNames).toContain("김서훈");
-    expect(overlay["2026-12-05"].dutyChangesByRowId.morningStaff).toContain("김동희 (↔김서훈)");
+    expect(overlay["2026-12-05"].dutyChangesByRowId.morningStaff?.addedNames).toEqual(["김서훈"]);
+    expect(overlay["2026-12-05"].dutyChangesByRowId.morningStaff?.struckNames).toEqual(["김동희"]);
   });
 });
