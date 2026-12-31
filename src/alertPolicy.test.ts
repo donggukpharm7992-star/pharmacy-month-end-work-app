@@ -56,12 +56,13 @@ describe("alertPolicy", () => {
       milestoneTargetDate: "2027-01-10"
     } as StaffAnnualLeaveRow;
 
-    expect(buildMilestoneAlertKey("2026-12", [])).toBeNull();
-    const key1 = buildMilestoneAlertKey("2026-12", [rowA, rowB]);
-    const key2 = buildMilestoneAlertKey("2026-12", [rowB, rowA]);
-    const key3 = buildMilestoneAlertKey("2026-12", [rowA]);
+    expect(buildMilestoneAlertKey([])).toBeNull();
+    const key1 = buildMilestoneAlertKey([rowA, rowB]);
+    const key2 = buildMilestoneAlertKey([rowB, rowA]);
+    const key3 = buildMilestoneAlertKey([rowA]);
 
     expect(key1).toBe(key2);
     expect(key1).not.toBe(key3);
+    expect(key1).toBe("milestone:staff-a|month2|2027-01-04,staff-b|month11|2027-01-10");
   });
 });

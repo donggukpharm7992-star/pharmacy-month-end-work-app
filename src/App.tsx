@@ -138,6 +138,7 @@ import {
   notifyNewApprovalRequests,
   syncTaskbarApprovalBadge
 } from "./taskbarBadge";
+import { buildMilestoneAlertKey, useAcknowledgedAlertKeys } from "./alertPolicy";
 
 type MainTab = "schedule" | "workResult" | "assignment" | "documents" | "checklists";
 type PrintOrientation = "portrait" | "landscape";
@@ -533,15 +534,13 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   );
   const pendingApprovalCount = pendingPortalRequests.length;
   const knownPendingRequestIdsRef = useRef<Set<string> | null>(null);
+  const acknowledgedAlertKeys = useAcknowledgedAlertKeys();
 
   useEffect(() => {
     if (isPortalActive) {
       knownPendingRequestIdsRef.current = null;
-      void syncTaskbarApprovalBadge(0);
       return;
     }
-
-    void syncTaskbarApprovalBadge(pendingApprovalCount);
 
     const currentIds = new Set(pendingPortalRequests.map((req) => req.id));
     if (knownPendingRequestIdsRef.current === null) {
@@ -558,13 +557,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     if (newlyArrived.length > 0) {
       notifyNewApprovalRequests(newlyArrived, () => setActiveTab("workResult"));
     }
-  }, [isPortalActive, pendingApprovalCount, pendingPortalRequests]);
-
-  useEffect(() => {
-    return () => {
-      void syncTaskbarApprovalBadge(0);
-    };
-  }, []);
+  }, [isPortalActive, pendingPortalRequests]);
 
   useEffect(() => {
     if (appStorage.getItem(nightPharmacistAugustRuleMigrationKey) === "applied") return;
@@ -1087,6 +1080,29 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       }),
     [mergedStaffLeaveProfiles, staffWorkResultSheet, workResultByMonth]
   );
+
+  const unacknowledgedMilestoneCount = useMemo(() => {
+    const milestoneRows = staffAnnualLeaveRows.filter((row) => Boolean(row.milestoneAlert));
+    const alertKey = buildMilestoneAlertKey(milestoneRows);
+    if (!alertKey || acknowledgedAlertKeys.includes(alertKey)) return 0;
+    return milestoneRows.length;
+  }, [acknowledgedAlertKeys, staffAnnualLeaveRows]);
+
+  const totalTaskbarAlertCount = pendingApprovalCount + unacknowledgedMilestoneCount;
+
+  useEffect(() => {
+    if (isPortalActive) {
+      void syncTaskbarApprovalBadge(0);
+      return;
+    }
+    void syncTaskbarApprovalBadge(totalTaskbarAlertCount);
+  }, [isPortalActive, totalTaskbarAlertCount]);
+
+  useEffect(() => {
+    return () => {
+      void syncTaskbarApprovalBadge(0);
+    };
+  }, []);
 
   const publishedPortalSheet = publishedWorkResultMonths[currentWorkResultMonthKey] ?? null;
 
@@ -1644,7 +1660,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
             onClick={() => setActiveTab("workResult")}
             icon={<ClipboardList />}
             label="근무결과표"
-            badge={pendingApprovalCount}
+            badge={totalTaskbarAlertCount}
           />
           <TabButton active={activeTab === "assignment"} onClick={() => setActiveTab("assignment")} icon={<Users />} label="업무 분장" />
           <TabButton active={activeTab === "documents"} onClick={() => setActiveTab("documents")} icon={<FileText />} label="월말 결재 서류" />

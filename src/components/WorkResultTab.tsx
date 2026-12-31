@@ -164,8 +164,8 @@ export function WorkResultTab({
   const month2Rows = milestoneRows.filter((r) => r.milestoneAlert === "month2");
   const month11Rows = milestoneRows.filter((r) => r.milestoneAlert === "month11");
   const milestoneAlertKey = useMemo(
-    () => buildMilestoneAlertKey(currentMonthKey, milestoneRows),
-    [currentMonthKey, milestoneRows]
+    () => buildMilestoneAlertKey(milestoneRows),
+    [milestoneRows]
   );
   const {
     isOpen: milestoneModalOpen,
