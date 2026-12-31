@@ -87,7 +87,9 @@ import {
   applyApprovedStaffRequestToMonthEdits,
   buildDailyPortalOverlay,
   DailyPortalOverlay,
+  extractMonthScheduleCellEdits,
   parsePortalParams,
+  resolvePortalSchedule,
   ScheduleChangeRequest
 } from "./domain/schedulePortal";
 import {
@@ -489,6 +491,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     Record<string, boolean>
   >("pharmacy-app-pharmacist-result-finalized", {});
   const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
+  const [authLoading, setAuthLoading] = useState(() => isFirebaseConfigured());
   const [publishedPortalSheet, setPublishedPortalSheet] = useState<ReturnType<
     typeof buildStaffWorkResultSheet
   > | null>(null);
@@ -527,8 +530,14 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   }, [setPortalRequests, setStaffEmailMappings, setWorkConfirmations]);
 
   useEffect(() => {
-    if (!firebaseReady) return;
-    const unsubAuth = subscribeAuthUser(setAuthUser);
+    if (!firebaseReady) {
+      setAuthLoading(false);
+      return;
+    }
+    const unsubAuth = subscribeAuthUser((user) => {
+      setAuthUser(user);
+      setAuthLoading(false);
+    });
     return () => unsubAuth();
   }, [firebaseReady]);
 
@@ -1079,17 +1088,29 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     [mergedStaffLeaveProfiles, staffWorkResultSheet, workResultByMonth]
   );
 
+  const portalScheduleState = useMemo(
+    () =>
+      resolvePortalSchedule({
+        localSchedule: schedule,
+        localScheduleCellEdits: scheduleCellEdits,
+        localScheduleSubtitle: scheduleSubtitle,
+        publishedSheet: publishedPortalSheet,
+        requests: portalRequests
+      }),
+    [portalRequests, publishedPortalSheet, schedule, scheduleCellEdits, scheduleSubtitle]
+  );
+
   const portalWorkResultSheet = useMemo(
     () =>
       publishedPortalSheet
         ? applyApprovedRequestsToSheet(
             publishedPortalSheet,
             portalRequests,
-            schedule,
-            scheduleCellEdits
+            portalScheduleState.schedule,
+            portalScheduleState.scheduleCellEdits
           )
         : staffWorkResultSheet,
-    [portalRequests, publishedPortalSheet, schedule, scheduleCellEdits, staffWorkResultSheet]
+    [portalRequests, portalScheduleState, publishedPortalSheet, staffWorkResultSheet]
   );
   const portalAnnualLeaveRows = useMemo(
     () =>
@@ -1136,7 +1157,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   }
 
   useEffect(() => {
-    if (!firebaseReady || !authUser || !isPortalMode) {
+    if (!firebaseReady || !authUser || !isPortalActive) {
       setPublishedPortalSheet(null);
       return;
     }
@@ -1144,7 +1165,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
       currentWorkResultMonthKey,
       setPublishedPortalSheet
     );
-  }, [authUser, currentWorkResultMonthKey, firebaseReady, isPortalMode]);
+  }, [authUser, currentWorkResultMonthKey, firebaseReady, isPortalActive]);
 
   const [appliedPortalRequestIds, setAppliedPortalRequestIds] = useLocalStorageState<
     Record<string, boolean>
@@ -1286,7 +1307,15 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     if (!firebaseReady || !authUser) return;
     await publishWorkResultMonthToCloud(
       currentWorkResultMonthKey,
-      staffWorkResultSheet,
+      {
+        ...staffWorkResultSheet,
+        publishedSchedule: schedule,
+        publishedScheduleCellEdits: extractMonthScheduleCellEdits(
+          scheduleCellEdits,
+          currentWorkResultMonthKey
+        ),
+        publishedScheduleSubtitle: scheduleSubtitle
+      },
       authUser.email
     );
   }
@@ -1347,7 +1376,15 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
         });
         void publishWorkResultMonthToCloud(
           currentWorkResultMonthKey,
-          nextSheet,
+          {
+            ...nextSheet,
+            publishedSchedule: schedule,
+            publishedScheduleCellEdits: extractMonthScheduleCellEdits(
+              scheduleCellEdits,
+              currentWorkResultMonthKey
+            ),
+            publishedScheduleSubtitle: scheduleSubtitle
+          },
           authUser.email
         );
       }
@@ -1413,9 +1450,9 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     );
     return (
       <SchedulePortalView
-        schedule={schedule}
-        scheduleSubtitle={scheduleSubtitle}
-        scheduleCellEdits={scheduleCellEdits}
+        schedule={portalScheduleState.schedule}
+        scheduleSubtitle={portalScheduleState.scheduleSubtitle}
+        scheduleCellEdits={portalScheduleState.scheduleCellEdits}
         workResultSheet={portalWorkResultSheet}
         leaveRows={portalAnnualLeaveRows}
         nightStaffNames={nightStaffNames}
@@ -1442,6 +1479,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
         }
         firebaseReady={firebaseReady}
         authUser={authUser}
+        authLoading={authLoading}
         onSignInGoogle={handleSignInGoogle}
         onSignOutGoogle={handleSignOutGoogle}
         emailMappings={staffEmailMappings}

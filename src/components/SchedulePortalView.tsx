@@ -63,6 +63,7 @@ type SchedulePortalViewProps = {
   onReturnAdmin?: () => void;
   firebaseReady: boolean;
   authUser: AuthUserSummary | null;
+  authLoading?: boolean;
   onSignInGoogle: () => Promise<void>;
   onSignOutGoogle: () => Promise<void>;
   emailMappings: Record<string, StaffEmailMapping>;
@@ -91,6 +92,7 @@ export function SchedulePortalView({
   onReturnAdmin,
   firebaseReady,
   authUser,
+  authLoading = false,
   onSignInGoogle,
   onSignOutGoogle,
   emailMappings,
@@ -618,6 +620,14 @@ export function SchedulePortalView({
                 관리자가 Firebase 프로젝트 설정을 연결하면 각자 개인 Google 아이디로 로그인해 아래
                 근무 결과표에서 본인 확인을 남길 수 있습니다.
               </p>
+            </div>
+          </div>
+        ) : authLoading ? (
+          <div className="portal-auth-info">
+            <UserCheck size={18} />
+            <div>
+              <strong>로그인 상태 확인 중...</strong>
+              <p>기존에 로그인한 계정을 불러오고 있습니다.</p>
             </div>
           </div>
         ) : !authUser ? (

@@ -3,10 +3,12 @@ import {
   Auth,
   browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User
 } from "firebase/auth";
@@ -129,6 +131,8 @@ export function subscribeAuthUser(
     callback(null);
     return () => {};
   }
+  void setPersistence(fb.auth, browserLocalPersistence).catch(() => {});
+  void getRedirectResult(fb.auth).catch(() => {});
   return onAuthStateChanged(fb.auth, (user) => {
     callback(toUserSummary(user));
   });
@@ -142,8 +146,23 @@ export async function signInWithGoogle(): Promise<AuthUserSummary | null> {
   await setPersistence(fb.auth, browserLocalPersistence);
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-  const result = await signInWithPopup(fb.auth, provider);
-  return toUserSummary(result.user);
+  try {
+    const result = await signInWithPopup(fb.auth, provider);
+    return toUserSummary(result.user);
+  } catch (err) {
+    const code =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code ?? "")
+        : "";
+    if (
+      code === "auth/popup-blocked" ||
+      code === "auth/operation-not-supported-in-this-environment"
+    ) {
+      await signInWithRedirect(fb.auth, provider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signOutGoogle(): Promise<void> {
