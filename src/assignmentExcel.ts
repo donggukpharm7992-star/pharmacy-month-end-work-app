@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { AutoSaveExcelResult, saveExcelToTargetFolder } from "./localFolderSave";
 import { formatAnnualLeaveSubtitle } from "./scheduleExcel";
 
 export type AssignmentExcelCell = {
@@ -8,6 +9,7 @@ export type AssignmentExcelCell = {
 };
 
 export type AssignmentExcelOptions = {
+  year: number;
   filename: string;
   sheetName: string;
   title: string;
@@ -21,6 +23,7 @@ export type AssignmentExcelOptions = {
   bodyFontSize?: number;
   minRowHeight?: number;
   lineHeight?: number;
+  forcePickNewFolder?: boolean;
 };
 
 function colIndexToLetter(index: number): string {
@@ -168,19 +171,12 @@ export async function buildAssignmentExcel(options: AssignmentExcelOptions) {
   return workbook;
 }
 
-export async function downloadAssignmentExcel(options: AssignmentExcelOptions): Promise<void> {
+export async function downloadAssignmentExcel(
+  options: AssignmentExcelOptions
+): Promise<AutoSaveExcelResult> {
   const workbook = await buildAssignmentExcel(options);
   const buffer = await workbook.xlsx.writeBuffer();
-  const url = URL.createObjectURL(
-    new Blob([new Uint8Array(buffer)], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    })
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = options.filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return saveExcelToTargetFolder("assignment", options.year, options.filename, buffer, {
+    forcePickNewFolder: options.forcePickNewFolder
+  });
 }

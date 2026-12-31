@@ -18,12 +18,14 @@ describe("schedule Excel export", () => {
     expect(sheet.getCell("A1").font?.size).toBe(22);
     expect(sheet.getCell("A2").value).toBe("연차 2명");
     expect(sheet.getCell("A3").value).toBeNull();
-    expect(sheet.getRow(3).height).toBe(14);
+    expect(sheet.getRow(3).height).toBe(10);
     expect(sheet.getCell("A1").isMerged).toBe(true);
-    expect(sheet.pageSetup).toMatchObject({ paperSize: 9, orientation: "landscape", fitToWidth: 1, fitToHeight: 0 });
+    expect(sheet.pageSetup).toMatchObject({ paperSize: 9, orientation: "landscape", fitToWidth: 1, fitToHeight: 1 });
     expect(sheet.pageSetup.printArea).toBe(`A1:H${sheet.rowCount}`);
     expect(sheet.getColumn(1).width).toBe(19);
     expect(sheet.getColumn(2).width).toBe(22);
+    // 2026-11 has 6 calendar weeks; week 6 (Nov 30) folds into week 1 Monday (B5) so it fits on 1 A4 page.
+    expect(sheet.getCell("B5").value).toBe("11월30일");
     // November 7 is Saturday in the second screen week: spacer row 3 shifts date row to 14, day-duty row to 18.
     const edited = sheet.getCell("G18");
     expect(edited.value).toBe("수기약사/이승현");

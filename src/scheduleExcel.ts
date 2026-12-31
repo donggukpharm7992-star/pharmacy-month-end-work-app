@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { buildScheduleWeeks, MonthSchedule, ScheduleDay } from "./domain/schedule";
+import { AutoSaveExcelResult, saveExcelToTargetFolder } from "./localFolderSave";
 
 export const scheduleDutyRows = [
   { id: "nightPharmacists", label: "17:00-익일08:00", get: (day: ScheduleDay) => day.nightPharmacists.join("/") },
@@ -29,10 +30,11 @@ export async function buildScheduleExcel(
       orientation: "landscape",
       fitToPage: true,
       fitToWidth: 1,
-      fitToHeight: 0,
+      fitToHeight: 1,
       horizontalCentered: true,
+      verticalCentered: false,
       showGridLines: false,
-      margins: { left: 0.25, right: 0.25, top: 0.3, bottom: 0.3, header: 0, footer: 0 }
+      margins: { left: 0.15, right: 0.15, top: 0.2, bottom: 0.2, header: 0, footer: 0 }
     }
   });
   sheet.columns = [{ width: 19 }, ...Array.from({ length: 7 }, () => ({ width: 22 }))];
@@ -42,23 +44,23 @@ export async function buildScheduleExcel(
   sheet.getCell("A1").value = `${schedule.year}년 ${String(schedule.month).padStart(2, "0")}월 근무표`;
   sheet.getCell("A1").font = { name: "맑은 고딕", size: 22, bold: true };
   sheet.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
-  sheet.getRow(1).height = 36;
+  sheet.getRow(1).height = 32;
 
   // Row 2: 제목 하단 연차 인원 표시 (예: 연차 2명)
   sheet.mergeCells("A2:H2");
   sheet.getCell("A2").value = formatAnnualLeaveSubtitle(subtitle);
   sheet.getCell("A2").font = { name: "맑은 고딕", size: 13, bold: true, color: { argb: "FF334155" } };
   sheet.getCell("A2").alignment = { horizontal: "center", vertical: "middle" };
-  sheet.getRow(2).height = 22;
+  sheet.getRow(2).height = 20;
 
   // Row 3: 제목과 표 사이 여백
   sheet.mergeCells("A3:H3");
-  sheet.getRow(3).height = 14;
+  sheet.getRow(3).height = 10;
 
-  const weeks = buildScheduleWeeks(schedule);
-  const firstPageWeekCount = weeks.length <= 4 ? 2 : 3;
+  // A4 1장 출력을 위해 5주 초과(또는 4주 초과 공란 활용 가능) 월은 마지막 주 날짜를 첫째 주 앞부분 공란에 배치
+  const weeks = buildScheduleWeeks(schedule, true);
 
-  weeks.forEach((week, weekIdx) => {
+  weeks.forEach((week) => {
     const header = sheet.addRow(["근무시간", "월", "화", "수", "목", "금", "토", "일"]);
     const dates = sheet.addRow([
       `${schedule.month}월 ${week.index + 1}주`,
@@ -73,9 +75,9 @@ export async function buildScheduleExcel(
       ...week.days.map((day) => [day?.holidayName, ...day?.events.map((event) => event.title) ?? []].filter(Boolean).join("\n") || null)
     ]);
     const eventLines = Math.max(1, ...week.days.map((day) => (day?.events.length ?? 0) + (day?.holidayName ? 1 : 0)));
-    const eventHeight = Math.max(24, eventLines * 14);
+    const eventHeight = Math.max(20, eventLines * 13);
     for (const row of [header, dates, ...duties, events]) {
-      row.height = row === events ? eventHeight : row === header || row === dates ? 22 : 21;
+      row.height = row === events ? eventHeight : row === header || row === dates ? 19 : 18;
       for (let index = 1; index <= 8; index += 1) {
         const cell = row.getCell(index);
         const day = week.days[index - 2];
@@ -83,7 +85,7 @@ export async function buildScheduleExcel(
         const background = row === header ? "EEF2F4" : index === 1 ? "FAFAFA" : !day ? "F5F6F6" : offDay ? "D9DDE0" : "FFFFFF";
         cell.font = {
           name: "맑은 고딕",
-          size: row === events ? 10.5 : 11,
+          size: row === events ? 10 : 10.5,
           bold: row === header || row === dates || row === events || index === 1
         };
         cell.alignment = { horizontal: "center", vertical: "middle", wrapText: row === events, shrinkToFit: row !== events };
@@ -93,27 +95,19 @@ export async function buildScheduleExcel(
         cell.numFmt = "@";
       }
     }
-
-    // 주 단위가 잘리지 않도록 A4 페이지 분할 삽입 (4주: 2+2, 5주: 3+2, 6주: 3+3)
-    if (weekIdx + 1 === firstPageWeekCount && weekIdx + 1 < weeks.length) {
-      events.addPageBreak();
-    }
   });
   sheet.pageSetup.printArea = `A1:H${sheet.rowCount}`;
   return workbook;
 }
 
-export async function downloadScheduleExcel(schedule: MonthSchedule, subtitle: string, edits: Record<string, string>) {
+export async function downloadScheduleExcel(
+  schedule: MonthSchedule,
+  subtitle: string,
+  edits: Record<string, string>,
+  options: { forcePickNewFolder?: boolean } = {}
+): Promise<AutoSaveExcelResult> {
   const workbook = await buildScheduleExcel(schedule, subtitle, edits);
   const buffer = await workbook.xlsx.writeBuffer();
-  const url = URL.createObjectURL(new Blob([new Uint8Array(buffer)], {
-    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-  }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `약제팀_근무표_${schedule.year}-${String(schedule.month).padStart(2, "0")}.xlsx`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const filename = `약제팀_근무표_${schedule.year}-${String(schedule.month).padStart(2, "0")}.xlsx`;
+  return saveExcelToTargetFolder("schedule", schedule.year, filename, buffer, options);
 }

@@ -84,6 +84,7 @@ import {
   scheduleDutyRows
 } from "./scheduleExcel";
 import { AssignmentExcelCell, downloadAssignmentExcel } from "./assignmentExcel";
+import { AUTO_SAVE_FOLDER_CONFIG, isFolderPickerSupported } from "./localFolderSave";
 import { WorkResultPrintTarget, WorkResultTab } from "./components/WorkResultTab";
 import { SchedulePortalView } from "./components/SchedulePortalView";
 import {
@@ -392,6 +393,14 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   );
   const [scheduleSubtitle, setScheduleSubtitle] = useLocalStorageState(
     "pharmacy-app-schedule-subtitle",
+    "연차 2명"
+  );
+  const [staffAssignmentSubtitle, setStaffAssignmentSubtitle] = useLocalStorageState(
+    "pharmacy-app-staff-assignment-subtitle",
+    "연차 1명 반차 1명"
+  );
+  const [pharmacistAssignmentSubtitle, setPharmacistAssignmentSubtitle] = useLocalStorageState(
+    "pharmacy-app-pharmacist-assignment-subtitle",
     "연차 2명"
   );
   const [scheduleCellEdits, setScheduleCellEdits] = useLocalStorageState<Record<string, string>>(
@@ -1560,7 +1569,10 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
           <AssignmentTab
             year={year}
             month={month}
-            scheduleSubtitle={scheduleSubtitle}
+            staffSubtitle={staffAssignmentSubtitle}
+            setStaffSubtitle={setStaffAssignmentSubtitle}
+            pharmacistSubtitle={pharmacistAssignmentSubtitle}
+            setPharmacistSubtitle={setPharmacistAssignmentSubtitle}
             staffAssignments={staffAssignments}
             staffCellEdits={staffCellEdits}
             setStaffCellEdits={setStaffCellEdits}
@@ -1745,11 +1757,36 @@ function ScheduleTab({
   const [showLists, setShowLists] = useState(true);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [excelExportError, setExcelExportError] = useState("");
+  const [excelExportStatus, setExcelExportStatus] = useState("");
   const weeks = buildScheduleWeeks(schedule, compactForPrint);
   const weekdays = ["월", "화", "수", "목", "금", "토", "일"];
   const rows = scheduleDutyRows;
   const currentMonthTurnDate =
     buildNightPharmacistTurnEvents(schedule.year, schedule.month, nightPharmacistTurnDate)[0]?.date ?? "";
+
+  async function handleExportScheduleExcel(forcePickNewFolder = false) {
+    setExportingExcel(true);
+    setExcelExportError("");
+    setExcelExportStatus("");
+    try {
+      const result = await downloadScheduleExcel(schedule, scheduleSubtitle, scheduleCellEdits, {
+        forcePickNewFolder
+      });
+      if (result.cancelled) {
+        setExcelExportStatus("폴더 선택이 취소되었습니다.");
+      } else if (result.savedToFolder) {
+        setExcelExportStatus(
+          `[${result.folderLabel}] 폴더에 "${result.filename}" 파일을 자동 저장했습니다.`
+        );
+      } else {
+        setExcelExportStatus(`"${result.filename}" 파일을 다운로드했습니다.`);
+      }
+    } catch {
+      setExcelExportError("엑셀 파일을 저장하지 못했습니다. 다시 시도해 주세요.");
+    } finally {
+      setExportingExcel(false);
+    }
+  }
 
   function changeCurrentMonthTurnDate(nextDate: string) {
     if (!nextDate) return;
@@ -1770,7 +1807,7 @@ function ScheduleTab({
   }
 
   return (
-    <section className="print-page panel schedule-print-page">
+    <section className="print-page panel schedule-print-page" data-week-count={weeks.length}>
       <div className="section-title row-title schedule-section-title">
         <div className="schedule-title-copy">
           <h2>{schedule.year}년 {String(schedule.month).padStart(2, "0")}월 근무표</h2>
@@ -1793,21 +1830,29 @@ function ScheduleTab({
           <button type="button" onClick={onPrint}>
             <Printer size={16} /> 근무표 출력
           </button>
-          <button type="button" className="quiet" disabled={exportingExcel} onClick={async () => {
-            setExportingExcel(true);
-            setExcelExportError("");
-            try {
-              await downloadScheduleExcel(schedule, scheduleSubtitle, scheduleCellEdits);
-            } catch {
-              setExcelExportError("엑셀 파일을 저장하지 못했습니다. 다시 시도해 주세요.");
-            } finally {
-              setExportingExcel(false);
-            }
-          }}>
+          <button
+            type="button"
+            className="quiet"
+            disabled={exportingExcel}
+            title={`자동 저장 폴더: ${AUTO_SAVE_FOLDER_CONFIG.schedule.rootPathLabel}\\${schedule.year}년`}
+            onClick={() => handleExportScheduleExcel(false)}
+          >
             <Save size={16} /> {exportingExcel ? "엑셀 생성 중" : "근무표 엑셀 다운로드"}
           </button>
+          {isFolderPickerSupported() && (
+            <button
+              type="button"
+              className="quiet"
+              disabled={exportingExcel}
+              title={`권장 폴더: ${AUTO_SAVE_FOLDER_CONFIG.schedule.rootPathLabel}`}
+              onClick={() => handleExportScheduleExcel(true)}
+            >
+              저장 폴더 변경
+            </button>
+          )}
         </div>
       </div>
+      {excelExportStatus && <p className="autosave-status-bar no-print">{excelExportStatus}</p>}
       {excelExportError && <p className="no-print" role="alert">{excelExportError}</p>}
 
       <div className="schedule-weeks">
@@ -2012,7 +2057,10 @@ function ScheduleTab({
 function AssignmentTab({
   year,
   month,
-  scheduleSubtitle,
+  staffSubtitle,
+  setStaffSubtitle,
+  pharmacistSubtitle,
+  setPharmacistSubtitle,
   staffAssignments,
   staffCellEdits,
   setStaffCellEdits,
@@ -2035,7 +2083,10 @@ function AssignmentTab({
 }: {
   year: number;
   month: number;
-  scheduleSubtitle: string;
+  staffSubtitle: string;
+  setStaffSubtitle: (value: string) => void;
+  pharmacistSubtitle: string;
+  setPharmacistSubtitle: (value: string) => void;
   staffAssignments: ReturnType<typeof rotateStaffAssignments>;
   staffCellEdits: Record<string, string>;
   setStaffCellEdits: (value: Record<string, string>) => void;
@@ -2059,6 +2110,7 @@ function AssignmentTab({
   const [selectedView, setSelectedView] = useState<AssignmentViewId>("staff");
   const [exportingExcel, setExportingExcel] = useState(false);
   const [excelExportError, setExcelExportError] = useState("");
+  const [excelExportStatus, setExcelExportStatus] = useState("");
   const selectedPrintView =
     assignmentPrintViews.find((view) => view.id === selectedView) ?? assignmentPrintViews[0];
   const pharmacistGroupLists: AssignmentNameLists = {
@@ -2185,16 +2237,18 @@ function AssignmentTab({
     return cells;
   }
 
-  async function exportAssignmentExcel() {
+  async function exportAssignmentExcel(forcePickNewFolder = false) {
     setExportingExcel(true);
     setExcelExportError("");
+    setExcelExportStatus("");
     try {
       if (selectedView === "staff") {
-        await downloadAssignmentExcel({
+        const result = await downloadAssignmentExcel({
+          year,
           filename: `직원_업무분장_${year}-${String(month).padStart(2, "0")}.xlsx`,
           sheetName: "직원 업무분장",
           title: `${year}년 ${month}월 직원 업무 분장`,
-          subtitle: scheduleSubtitle,
+          subtitle: staffSubtitle,
           headers: staffAssignmentColumns.map((column) => column.label),
           rows: staffAssignments.map((row, rowIndex) =>
             staffAssignmentColumns.map((column) => getStaffEditValue(row, rowIndex, column.key))
@@ -2205,8 +2259,20 @@ function AssignmentTab({
           headerFontSize: 10.5,
           bodyFontSize: 10,
           minRowHeight: 24,
-          lineHeight: 14.5
+          lineHeight: 14.5,
+          forcePickNewFolder
         });
+        if (result.cancelled) {
+          setExcelExportStatus("폴더 선택이 취소되었습니다.");
+          return;
+        }
+        if (result.savedToFolder) {
+          setExcelExportStatus(
+            `[${result.folderLabel}] 폴더에 "${result.filename}" 파일을 자동 저장했습니다.`
+          );
+        } else {
+          setExcelExportStatus(`"${result.filename}" 파일을 다운로드했습니다.`);
+        }
         if (!isViewerMode) onStaffExport();
         return;
       }
@@ -2252,11 +2318,12 @@ function AssignmentTab({
         return cells;
       });
 
-      await downloadAssignmentExcel({
+      const result = await downloadAssignmentExcel({
+        year,
         filename: `약사_업무분장_${year}-${String(month).padStart(2, "0")}.xlsx`,
         sheetName: "약사 업무분장",
         title: pharmacistAssignment.title,
-        subtitle: scheduleSubtitle,
+        subtitle: pharmacistSubtitle,
         headers: pharmacistAssignment.columns.map((column) => column.label),
         rows: excelRows,
         columnWidths: [13, 10, 30, 27, 15, 15, 30, 15, 25],
@@ -2265,8 +2332,20 @@ function AssignmentTab({
         headerFontSize: 10.5,
         bodyFontSize: 9.5,
         minRowHeight: 19,
-        lineHeight: 13.5
+        lineHeight: 13.5,
+        forcePickNewFolder
       });
+      if (result.cancelled) {
+        setExcelExportStatus("폴더 선택이 취소되었습니다.");
+        return;
+      }
+      if (result.savedToFolder) {
+        setExcelExportStatus(
+          `[${result.folderLabel}] 폴더에 "${result.filename}" 파일을 자동 저장했습니다.`
+        );
+      } else {
+        setExcelExportStatus(`"${result.filename}" 파일을 다운로드했습니다.`);
+      }
       if (!isViewerMode) onPharmacistExport();
     } catch {
       setExcelExportError("엑셀 파일을 저장하지 못했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.");
@@ -2293,12 +2372,25 @@ function AssignmentTab({
             type="button"
             className="quiet"
             disabled={exportingExcel}
-            onClick={exportAssignmentExcel}
+            title={`자동 저장 폴더: ${AUTO_SAVE_FOLDER_CONFIG.assignment.rootPathLabel}\\${year}`}
+            onClick={() => exportAssignmentExcel(false)}
           >
             <Save size={16} /> {exportingExcel ? "엑셀 생성 중" : `${selectedPrintView.title} 엑셀 출력`}
           </button>
+          {isFolderPickerSupported() && (
+            <button
+              type="button"
+              className="quiet"
+              disabled={exportingExcel}
+              title={`권장 폴더: ${AUTO_SAVE_FOLDER_CONFIG.assignment.rootPathLabel}`}
+              onClick={() => exportAssignmentExcel(true)}
+            >
+              저장 폴더 변경
+            </button>
+          )}
         </div>
       </div>
+      {excelExportStatus && <p className="autosave-status-bar no-print">{excelExportStatus}</p>}
       {excelExportError && <p className="no-print" role="alert">{excelExportError}</p>}
 
       <div className="subtabs assignment-subtabs no-print">
@@ -2318,11 +2410,21 @@ function AssignmentTab({
         <div className="assignment-single-panel staff-assignment-panel">
           <div className="assignment-print-header">
             <h3>{year}년 {month}월 직원 업무 분장</h3>
-            {formatAnnualLeaveSubtitle(scheduleSubtitle) && (
+            {formatAnnualLeaveSubtitle(staffSubtitle) && (
               <p className="assignment-leave-subtitle">
-                ({formatAnnualLeaveSubtitle(scheduleSubtitle)})
+                ({formatAnnualLeaveSubtitle(staffSubtitle)})
               </p>
             )}
+            <label className="assignment-subtitle-editor no-print">
+              <span>연차 명수 기재</span>
+              <input
+                readOnly={isViewerMode}
+                type="text"
+                placeholder="예: 연차 1명 반차 1명"
+                value={staffSubtitle}
+                onChange={(event) => setStaffSubtitle(event.currentTarget.value)}
+              />
+            </label>
           </div>
           <p className="assignment-source-note no-print">식사시간은 시 간 이름과 7:15~8:00 이름 목록에 따라 자동 배정됩니다.</p>
           <table className="assignment-table staff-assignment-table">
@@ -2409,11 +2511,21 @@ function AssignmentTab({
           <div className="section-title row-title pharmacist-title-row">
             <div className="assignment-print-header">
               <h3>{pharmacistAssignment.title}</h3>
-              {formatAnnualLeaveSubtitle(scheduleSubtitle) && (
+              {formatAnnualLeaveSubtitle(pharmacistSubtitle) && (
                 <p className="assignment-leave-subtitle">
-                  ({formatAnnualLeaveSubtitle(scheduleSubtitle)})
+                  ({formatAnnualLeaveSubtitle(pharmacistSubtitle)})
                 </p>
               )}
+              <label className="assignment-subtitle-editor no-print">
+                <span>연차 명수 기재</span>
+                <input
+                  readOnly={isViewerMode}
+                  type="text"
+                  placeholder="예: 연차 2명"
+                  value={pharmacistSubtitle}
+                  onChange={(event) => setPharmacistSubtitle(event.currentTarget.value)}
+                />
+              </label>
             </div>
             <div className="row-actions no-print">
               {(isViewerMode || hasFinalizedPharmacistAssignment) && (
