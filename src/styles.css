@@ -1248,6 +1248,10 @@ textarea {
     display: none;
   }
 
+  .calendar-panel.print-calendar .calendar-leave-row {
+    display: none !important;
+  }
+
   .schedule-section-title {
     display: flex !important;
     justify-content: center;

@@ -1687,7 +1687,7 @@ function CalendarGrid({
               <span className="event-pill" key={`${event.date}-${event.title}`}>{event.title}</span>
             ))}
             {hasLeaves && ov && (
-              <div className="calendar-leave-row">
+              <div className="calendar-leave-row no-print">
                 {ov.annualNames.map((name) => (
                   <span key={`cal-a-${name}`} className="portal-leave-chip annual">
                     연: {name}
