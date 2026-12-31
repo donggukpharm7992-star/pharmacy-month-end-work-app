@@ -16,6 +16,7 @@ import {
   buildDailyPortalOverlay,
   encodeRequestTransferCode,
   evaluatePortalRequestApproval,
+  isWithinAutoApproveHours,
   PORTAL_REQUEST_TYPE_LABELS,
   PortalRequesterGroup,
   PortalRequestType,
@@ -250,7 +251,7 @@ export function SchedulePortalView({
 
     if (approvalEval.isLeaveType && approvalEval.isBlockedDay && !reason.trim()) {
       setFeedback(
-        `[${effectiveDateKey}]은 휴가 금지일(${approvalEval.blockedTitles.join(", ")})입니다. 기본 휴가 신청이 제한되며, 예외 사유를 입력해야 관리자 수동 승인을 요청할 수 있습니다.`
+        `[${effectiveDateKey}]은 휴가 금지일(${approvalEval.blockedTitles.join(", ")})입니다. 기본 휴가 신청이 제한되며, 예외 사유를 입력해 주세요.`
       );
       return;
     }
@@ -281,8 +282,8 @@ export function SchedulePortalView({
       setSwapTargetName("");
       setFeedback(
         isAutoApprove
-          ? `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 자동 승인되어 근무표 및 근무 결과표에 즉시 반영되었습니다!`
-          : `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 관리자 수동 승인 요청으로 전송되었습니다.`
+          ? `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인되어 근무표 및 근무 결과표에 반영되었습니다.`
+          : `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 승인 요청으로 등록되었습니다.`
       );
     } catch {
       setFeedback("신청 전송 중 오류가 발생했습니다. 로그인 상태를 확인 후 다시 시도해 주세요.");
@@ -460,14 +461,27 @@ export function SchedulePortalView({
                   <button
                     type="button"
                     className="wr-approve-btn"
+                    disabled={!isWithinAutoApproveHours()}
+                    title={
+                      isWithinAutoApproveHours()
+                        ? "당직 변경 승인"
+                        : "평일 08:00~17:00 외 시간대·휴일에는 관리자 승인 후 반영됩니다."
+                    }
                     onClick={() => {
+                      if (!isWithinAutoApproveHours()) {
+                        setFeedback(
+                          "주말·공휴일 제외 평일 08:00~17:00 외에는 관리자 승인 후 반영됩니다."
+                        );
+                        return;
+                      }
                       onApproveSwapRequest(req, myMapping?.memberName ?? authUser?.displayName ?? "");
                       setFeedback(
-                        `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되어 근무표와 결과표에 즉시 반영되었습니다!`
+                        `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되어 근무표와 결과표에 반영되었습니다.`
                       );
                     }}
                   >
-                    <CheckCircle2 size={14} /> 당직 변경 승인
+                    <CheckCircle2 size={14} />{" "}
+                    {isWithinAutoApproveHours() ? "당직 변경 승인" : "관리자 승인 대기"}
                   </button>
                   <button
                     type="button"
@@ -635,17 +649,11 @@ export function SchedulePortalView({
               />
             </label>
 
-            <div
-              className={`portal-policy-notice ${
-                approvalEval.isLeaveType && approvalEval.isBlockedDay
-                  ? "blocked"
-                  : approvalEval.decision === "auto_approve"
-                    ? "auto"
-                    : "manual"
-              }`}
-            >
-              {approvalEval.summary}
-            </div>
+            {approvalEval.isLeaveType && approvalEval.isBlockedDay && (
+              <div className="portal-policy-notice blocked">
+                {approvalEval.summary}
+              </div>
+            )}
 
             <button
               type="submit"
@@ -662,10 +670,8 @@ export function SchedulePortalView({
                 : firebaseReady && !authUser
                   ? "상단에서 Google 로그인 후 신청 가능"
                   : isBlockedWithoutReason
-                    ? "휴가 금지일 — 신청 제한 (사유 입력 시 관리자 승인 요청)"
-                    : approvalEval.decision === "auto_approve"
-                      ? "신청 등록 (즉시 자동 승인)"
-                      : "신청 등록 (관리자 수동 승인 요청)"}
+                    ? "휴가 금지일 — 사유 입력 후 신청 가능"
+                    : "신청 등록"}
             </button>
           </form>
 
@@ -704,24 +710,21 @@ export function SchedulePortalView({
                             ? `${req.swapTargetName} 승인 대기`
                             : "승인 대기"
                           : req.status === "approved"
-                            ? req.autoApproved
-                              ? "자동 승인"
-                              : req.approvedByName
-                                ? `${req.approvedByName} 승인`
-                                : "승인 완료"
+                            ? "승인"
                             : "반려"}
                       </span>
                       {req.status === "pending" &&
                         myMapping &&
                         req.swapTargetName?.trim() === myMapping.memberName.trim() &&
-                        (req.requestType === "duty_swap" || req.requestType === "night_change") && (
+                        (req.requestType === "duty_swap" || req.requestType === "night_change") &&
+                        isWithinAutoApproveHours() && (
                           <button
                             type="button"
                             className="wr-approve-btn"
                             onClick={() => {
                               onApproveSwapRequest(req, myMapping.memberName);
                               setFeedback(
-                                `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되었습니다!`
+                                `[${req.dateKey}] ${req.requesterName} → ${req.swapTargetName} 당직 변경 승인이 완료되었습니다.`
                               );
                             }}
                           >

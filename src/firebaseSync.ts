@@ -1,9 +1,11 @@
 import { FirebaseApp, getApps, initializeApp } from "firebase/app";
 import {
   Auth,
+  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signOut,
   User
@@ -137,6 +139,7 @@ export async function signInWithGoogle(): Promise<AuthUserSummary | null> {
   if (!fb) {
     throw new Error("Firebase가 아직 연결되지 않았습니다.");
   }
+  await setPersistence(fb.auth, browserLocalPersistence);
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
   const result = await signInWithPopup(fb.auth, provider);

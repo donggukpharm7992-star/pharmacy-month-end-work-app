@@ -112,6 +112,10 @@ describe("schedulePortal helpers", () => {
       (d) => d.weekday >= 1 && d.weekday <= 5 && !d.holiday && d.events.length === 0
     )!;
 
+    const weekdayWorkHour = new Date(2026, 11, 10, 10, 0, 0); // 목요일 10:00 (근무시간)
+    const afterWorkHour = new Date(2026, 11, 10, 18, 0, 0); // 목요일 18:00 (근무시간 외)
+    const weekendHour = new Date(2026, 11, 12, 10, 0, 0); // 토요일 10:00 (주말)
+
     // 1. 휴가 금지일 -> isBlockedDay=true, manual_approval
     const onBlocked = evaluatePortalRequestApproval({
       schedule,
@@ -120,12 +124,13 @@ describe("schedulePortal helpers", () => {
       dateKey: blockedDay.dateKey,
       requestType: "annual",
       group: "staff",
-      requesterName: "김서훈"
+      requesterName: "김서훈",
+      now: weekdayWorkHour
     });
     expect(onBlocked.isBlockedDay).toBe(true);
     expect(onBlocked.decision).toBe("manual_approval");
 
-    // 2. 일반 날 첫 번째 연차 -> auto_approve
+    // 2. 일반 날 첫 번째 연차 (평일 10:00) -> auto_approve
     const firstAnnual = evaluatePortalRequestApproval({
       schedule,
       workResultSheet: sheet,
@@ -133,10 +138,37 @@ describe("schedulePortal helpers", () => {
       dateKey: normalDay.dateKey,
       requestType: "annual",
       group: "staff",
-      requesterName: "김서훈"
+      requesterName: "김서훈",
+      now: weekdayWorkHour
     });
     expect(firstAnnual.isBlockedDay).toBe(false);
     expect(firstAnnual.decision).toBe("auto_approve");
+
+    // 2-1. 평일 18:00 또는 주말 -> 수동 승인 전환
+    expect(
+      evaluatePortalRequestApproval({
+        schedule,
+        workResultSheet: sheet,
+        requests: [],
+        dateKey: normalDay.dateKey,
+        requestType: "annual",
+        group: "staff",
+        requesterName: "김서훈",
+        now: afterWorkHour
+      }).decision
+    ).toBe("manual_approval");
+    expect(
+      evaluatePortalRequestApproval({
+        schedule,
+        workResultSheet: sheet,
+        requests: [],
+        dateKey: normalDay.dateKey,
+        requestType: "annual",
+        group: "staff",
+        requesterName: "김서훈",
+        now: weekendHour
+      }).decision
+    ).toBe("manual_approval");
 
     const approvedAnnual: ScheduleChangeRequest = {
       id: "req-auto-1",
@@ -160,12 +192,13 @@ describe("schedulePortal helpers", () => {
       dateKey: normalDay.dateKey,
       requestType: "annual",
       group: "staff",
-      requesterName: "김동희"
+      requesterName: "김동희",
+      now: weekdayWorkHour
     });
     expect(secondAnnual.existingAnnualCount).toBe(1);
     expect(secondAnnual.decision).toBe("manual_approval");
 
-    // 4. 같은 날 첫 번째 반차 -> 여전히 auto_approve (연차 1명 + 반차 1명까지 자동 승인)
+    // 4. 같은 날 첫 번째 반차 (평일 10:00) -> auto_approve
     const firstHalf = evaluatePortalRequestApproval({
       schedule,
       workResultSheet: sheet,
@@ -173,10 +206,52 @@ describe("schedulePortal helpers", () => {
       dateKey: normalDay.dateKey,
       requestType: "half",
       group: "staff",
-      requesterName: "송현우"
+      requesterName: "송현우",
+      now: weekdayWorkHour
     });
     expect(firstHalf.existingHalfCount).toBe(0);
     expect(firstHalf.decision).toBe("auto_approve");
+
+    // 4-1. 휴가 취소: 평일 10:00 자동 승인 & 결과표/오버레이 복원
+    const cancelEval = evaluatePortalRequestApproval({
+      schedule,
+      workResultSheet: sheet,
+      requests: [approvedAnnual],
+      dateKey: normalDay.dateKey,
+      requestType: "leave_cancel",
+      group: "staff",
+      requesterName: "김서훈",
+      now: weekdayWorkHour
+    });
+    expect(cancelEval.decision).toBe("auto_approve");
+
+    const approvedCancel: ScheduleChangeRequest = {
+      id: "req-cancel-1",
+      monthKey: "2026-12",
+      group: "staff",
+      staffRole: "D",
+      requesterName: "김서훈",
+      dateKey: normalDay.dateKey,
+      requestType: "leave_cancel",
+      reason: "일정 변경",
+      status: "approved",
+      autoApproved: true,
+      createdAt: "2026-12-01T02:00:00Z"
+    };
+    const afterLeave = applyApprovedStaffRequestToMonthEdits(
+      { cells: {}, nightOverrides: {}, note: "" },
+      approvedAnnual
+    );
+    const dayNum = Number(normalDay.dateKey.split("-")[2]);
+    expect(afterLeave.cells[workResultCellKey(staffMemberId("D", "김서훈"), dayNum)]).toBe("연");
+    const afterCancel = applyApprovedStaffRequestToMonthEdits(afterLeave, approvedCancel);
+    expect(afterCancel.cells[workResultCellKey(staffMemberId("D", "김서훈"), dayNum)]).toBeUndefined();
+
+    const overlayAfterCancel = buildDailyPortalOverlay(schedule, sheet, [
+      approvedAnnual,
+      approvedCancel
+    ]);
+    expect(overlayAfterCancel[normalDay.dateKey].annualNames).not.toContain("김서훈");
 
     // 5. 포털 근무표 오버레이: 연차·당직 수정 인원 표시 (원 배정자 취소선 + 변경 인원 이름만)
     const approvedSwap: ScheduleChangeRequest = {

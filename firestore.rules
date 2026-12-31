@@ -78,7 +78,7 @@ rules_version = '2';
 //    Access:
 //      - Read: authenticated users
 //      - Create: authenticated user with own uid, own lowercase email, and either status == "pending"
-//        or autoApproved == true for requestType in ["annual", "half"]
+//        or autoApproved == true for requestType in ["annual", "half", "leave_cancel"]
 //      - Update: admin OR designated swap target employee (staffEmailMappings/{userEmail()}.memberName == swapTargetName)
 //        transitioning a pending duty_swap/night_change request to approved/rejected
 //      - Delete: admin only
@@ -374,7 +374,7 @@ service cloud.firestore {
                          (
                            request.resource.data.status == 'approved' &&
                            request.resource.data.autoApproved == true &&
-                           request.resource.data.requestType in ['annual', 'half']
+                           request.resource.data.requestType in ['annual', 'half', 'leave_cancel']
                          )
                        );
 

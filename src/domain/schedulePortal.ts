@@ -1,3 +1,4 @@
+import { getHolidayName, toDateKey } from "./calendar";
 import { MonthSchedule, ScheduleDay } from "./schedule";
 import {
   AttendanceCode,
@@ -14,6 +15,7 @@ export type PortalRequesterGroup = "staff" | "pharmacist";
 export type PortalRequestType =
   | "annual"
   | "half"
+  | "leave_cancel"
   | "duty_assign"
   | "duty_swap"
   | "night_change"
@@ -44,6 +46,7 @@ export type ScheduleChangeRequest = {
 export const PORTAL_REQUEST_TYPE_LABELS: Record<PortalRequestType, string> = {
   annual: "연차 (연)",
   half: "반차 (반)",
+  leave_cancel: "휴가 취소",
   duty_assign: "당직 입력 (HD)",
   duty_swap: "당직 교대 (HD ↔ off)",
   night_change: "나이트 변경 (N)",
@@ -53,12 +56,24 @@ export const PORTAL_REQUEST_TYPE_LABELS: Record<PortalRequestType, string> = {
   off: "휴무 변경 (off)"
 };
 
+export function isWithinAutoApproveHours(now: Date = new Date()): boolean {
+  const day = now.getDay();
+  if (day === 0 || day === 6) return false;
+  if (getHolidayName(toDateKey(now.getFullYear(), now.getMonth() + 1, now.getDate()))) {
+    return false;
+  }
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  return minutes >= 8 * 60 && minutes <= 17 * 60;
+}
+
 export function requestTypeToAttendanceCode(type: PortalRequestType): AttendanceCode {
   switch (type) {
     case "annual":
       return "연";
     case "half":
       return "반";
+    case "leave_cancel":
+      return "o";
     case "duty_assign":
     case "duty_swap":
       return "HD";
@@ -122,8 +137,10 @@ export function applyApprovedStaffRequestToMonthEdits(
 
   const nextCells: Record<string, string> = { ...current.cells };
 
-  // 당직 교대 또는 나이트 교대 시 원래 배정자가 누구인지 판단하여 정확히 교대 반영
-  if (swapName && (request.requestType === "duty_swap" || request.requestType === "night_change")) {
+  // 휴가 취소: 해당 날짜의 휴가 입력을 제거하여 원래 근무표(평일 o / 휴일 off / 나이트 N)로 복원
+  if (request.requestType === "leave_cancel") {
+    delete nextCells[workResultCellKey(requesterId, day)];
+  } else if (swapName && (request.requestType === "duty_swap" || request.requestType === "night_change")) {
     const targetId = staffMemberId(role, swapName);
     let requesterIsOriginal = false;
     if (schedule) {
@@ -175,6 +192,7 @@ export function applyApprovedStaffRequestToMonthEdits(
     request.requestType === "training" ||
     request.requestType === "official" ||
     request.requestType === "duty_swap" ||
+    request.requestType === "leave_cancel" ||
     Boolean(request.reason.trim());
 
   const nextNote =
@@ -226,6 +244,7 @@ export function evaluatePortalRequestApproval(options: {
   requestType: PortalRequestType;
   group: PortalRequesterGroup;
   requesterName?: string;
+  now?: Date;
 }): LeaveApprovalEvaluation {
   const {
     schedule,
@@ -234,12 +253,14 @@ export function evaluatePortalRequestApproval(options: {
     dateKey,
     requestType,
     group,
-    requesterName = ""
+    requesterName = "",
+    now = new Date()
   } = options;
 
   const dayObj = schedule.days.find((d) => d.dateKey === dateKey);
   const { blocked: isBlockedDay, titles: blockedTitles } = isLeaveBlockedDay(dayObj);
   const isLeaveType = requestType === "annual" || requestType === "half";
+  const withinHours = isWithinAutoApproveHours(now);
 
   const dayNum = Number(dateKey.split("-")[2]);
   const annualNames = new Set<string>();
@@ -253,10 +274,21 @@ export function evaluatePortalRequestApproval(options: {
     }
   }
 
-  for (const req of requests) {
-    if (req.status !== "approved" || req.group !== group || req.dateKey !== dateKey) continue;
-    if (req.requestType === "annual") annualNames.add(req.requesterName);
-    else if (req.requestType === "half") halfNames.add(req.requesterName);
+  const chronologicalReqs = requests
+    .filter((req) => req.status === "approved" && req.group === group && req.dateKey === dateKey)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  for (const req of chronologicalReqs) {
+    if (req.requestType === "annual") {
+      annualNames.add(req.requesterName);
+      halfNames.delete(req.requesterName);
+    } else if (req.requestType === "half") {
+      halfNames.add(req.requesterName);
+      annualNames.delete(req.requesterName);
+    } else if (req.requestType === "leave_cancel") {
+      annualNames.delete(req.requesterName);
+      halfNames.delete(req.requesterName);
+    }
   }
 
   // 본인이 이미 같은 날 신청한 경우는 중복 카운트 제외
@@ -269,6 +301,18 @@ export function evaluatePortalRequestApproval(options: {
   const existingAnnualCount = annualNames.size;
   const existingHalfCount = halfNames.size;
 
+  if (requestType === "leave_cancel") {
+    return {
+      isLeaveType: false,
+      isBlockedDay,
+      blockedTitles,
+      existingAnnualCount,
+      existingHalfCount,
+      decision: withinHours ? "auto_approve" : "manual_approval",
+      summary: ""
+    };
+  }
+
   if (!isLeaveType) {
     return {
       isLeaveType: false,
@@ -277,7 +321,7 @@ export function evaluatePortalRequestApproval(options: {
       existingAnnualCount,
       existingHalfCount,
       decision: "manual_approval",
-      summary: "당직·근무 변경 신청은 관리자 승인 후 반영됩니다."
+      summary: ""
     };
   }
 
@@ -289,22 +333,11 @@ export function evaluatePortalRequestApproval(options: {
       existingAnnualCount,
       existingHalfCount,
       decision: "manual_approval",
-      summary: `휴가 금지일(${blockedTitles.join(", ")})입니다. 기본 신청이 제한되며 사유 입력 시 관리자 수동 승인만 가능합니다.`
+      summary: `휴가 금지일(${blockedTitles.join(", ")})입니다. 기본 신청이 제한되며 예외 사유를 입력해 주세요.`
     };
   }
 
-  if (requestType === "annual") {
-    if (existingAnnualCount < 1) {
-      return {
-        isLeaveType: true,
-        isBlockedDay: false,
-        blockedTitles: [],
-        existingAnnualCount,
-        existingHalfCount,
-        decision: "auto_approve",
-        summary: "해당일 연차 1명 이내 기준 충족 → 즉시 자동 승인 및 결과표 반영"
-      };
-    }
+  if (!withinHours) {
     return {
       isLeaveType: true,
       isBlockedDay: false,
@@ -312,29 +345,30 @@ export function evaluatePortalRequestApproval(options: {
       existingAnnualCount,
       existingHalfCount,
       decision: "manual_approval",
-      summary: `해당일 이미 연차 ${existingAnnualCount}명 배정됨 (기본 1명 초과) → 관리자 수동 승인 필요`
+      summary: ""
     };
   }
 
-  if (existingHalfCount < 1) {
+  if (requestType === "annual") {
     return {
       isLeaveType: true,
       isBlockedDay: false,
       blockedTitles: [],
       existingAnnualCount,
       existingHalfCount,
-      decision: "auto_approve",
-      summary: "해당일 반차 1명 이내 기준 충족 → 즉시 자동 승인 및 결과표 반영"
+      decision: existingAnnualCount < 1 ? "auto_approve" : "manual_approval",
+      summary: ""
     };
   }
+
   return {
     isLeaveType: true,
     isBlockedDay: false,
     blockedTitles: [],
     existingAnnualCount,
     existingHalfCount,
-    decision: "manual_approval",
-    summary: `해당일 이미 반차 ${existingHalfCount}명 배정됨 (기본 1명 초과) → 관리자 수동 승인 필요`
+    decision: existingHalfCount < 1 ? "auto_approve" : "manual_approval",
+    summary: ""
   };
 }
 
@@ -411,9 +445,9 @@ export function buildDailyPortalOverlay(
       }
     }
 
-    const dayReqs = requests.filter(
-      (r) => r.monthKey === monthKey && r.dateKey === day.dateKey && r.status === "approved"
-    );
+    const dayReqs = requests
+      .filter((r) => r.monthKey === monthKey && r.dateKey === day.dateKey && r.status === "approved")
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
     const ensureDutySet = (rowId: string) => {
       if (!dutyChangeSets[rowId]) {
@@ -428,8 +462,16 @@ export function buildDailyPortalOverlay(
 
       if (req.requestType === "annual") {
         annualSet.add(reqName);
+        halfSet.delete(reqName);
       } else if (req.requestType === "half") {
         halfSet.add(reqName);
+        annualSet.delete(reqName);
+      } else if (req.requestType === "leave_cancel") {
+        annualSet.delete(reqName);
+        halfSet.delete(reqName);
+        otherLeaveMap.delete(`병:${reqName}`);
+        otherLeaveMap.delete(`공:${reqName}`);
+        otherLeaveMap.delete(`육:${reqName}`);
       } else if (req.requestType === "sick") {
         otherLeaveMap.set(`병:${reqName}`, { code: "병", name: reqName });
       } else if (req.requestType === "official") {
