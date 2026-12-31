@@ -9,7 +9,9 @@ import {
   decodeRequestTransferCode,
   encodeRequestTransferCode,
   evaluatePortalRequestApproval,
+  extractMonthScheduleCellEdits,
   parsePortalParams,
+  resolvePortalSchedule,
   ScheduleChangeRequest
 } from "./schedulePortal";
 import {
@@ -322,5 +324,107 @@ describe("schedulePortal helpers", () => {
     const replacementRow = updatedSheet.rows.find((r) => r.member.name === replacementStaff)!;
     expect(originalRow.days[sundayDay.day - 1]).toBe("off");
     expect(replacementRow.days[sundayDay.day - 1]).toBe("HD");
+  });
+
+  it("reconciles portal schedule with admin-edited published sheet for both new and legacy snapshots", () => {
+    const localSchedule = buildMonthSchedule(2026, 12, {
+      nightStaffPositions: defaultNightStaffPositions,
+      weekendStaff: ["김동희", "박종연", "김지은", "김지현", "강승원", "박현미", "송현우", "김서훈"]
+    });
+
+    // 관리자가 12월 25일(성탄절) 당직자를 박종연으로 수동 수정하여 결과표를 게시한 상황 시뮬레이션
+    const adminEdits: Record<string, string> = {
+      "2026-12-25:lowerMorningStaff": "박종연",
+      "2026-11-15:lowerMorningStaff": "김동희"
+    };
+    const publishedLegacySheet = buildStaffWorkResultSheet({
+      schedule: localSchedule,
+      scheduleCellEdits: adminEdits,
+      nightStaffPositions: defaultNightStaffPositions,
+      weekendStaff: ["김동희", "박종연", "김지은", "김지현", "강승원", "박현미", "송현우", "김서훈"],
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES
+    });
+
+    // 1. 레거시 게시 스냅샷(publishedSchedule 미포함)에서도 직원 포털 근무표 12/25가 박종연으로 즉시 동기화
+    const resolvedLegacy = resolvePortalSchedule({
+      localSchedule,
+      localScheduleCellEdits: {},
+      localScheduleSubtitle: "휴가자 연차 2명",
+      publishedSheet: publishedLegacySheet,
+      requests: []
+    });
+    const dec25Legacy = resolvedLegacy.schedule.days.find((d) => d.dateKey === "2026-12-25")!;
+    expect(dec25Legacy.lowerMorningStaff).toEqual(["박종연"]);
+
+    // 2. 신규 게시 스냅샷(publishedSchedule + publishedScheduleCellEdits 포함)은 관리자 편집본을 그대로 사용
+    const monthOnlyEdits = extractMonthScheduleCellEdits(adminEdits, "2026-12");
+    expect(monthOnlyEdits).toEqual({ "2026-12-25:lowerMorningStaff": "박종연" });
+
+    const resolvedPublished = resolvePortalSchedule({
+      localSchedule,
+      localScheduleCellEdits: {},
+      localScheduleSubtitle: "휴가자 연차 2명",
+      publishedSheet: {
+        ...publishedLegacySheet,
+        publishedSchedule: localSchedule,
+        publishedScheduleCellEdits: monthOnlyEdits,
+        publishedScheduleSubtitle: "12월 수정본"
+      },
+      requests: []
+    });
+    expect(resolvedPublished.scheduleCellEdits["2026-12-25:lowerMorningStaff"]).toBe("박종연");
+    expect(resolvedPublished.scheduleSubtitle).toBe("12월 수정본");
+
+    // 3. 이미 게시된 결과표(publishedAt 포함)에 게시 이전 승인된 duty_swap 요청이 있어도
+    //    직원 기기의 로컬 근무표 차이로 HD/off가 반전되지 않아야 함
+    const publishedWithTimestamp = {
+      ...publishedLegacySheet,
+      publishedAt: "2026-12-31T02:00:00.000Z"
+    };
+    const priorSwapReq: ScheduleChangeRequest = {
+      id: "req-dec25-swap",
+      monthKey: "2026-12",
+      group: "staff",
+      staffRole: "D",
+      requesterName: "김지은",
+      swapTargetName: "박종연",
+      dateKey: "2026-12-25",
+      requestType: "duty_swap",
+      reason: "성탄절 당직 교대",
+      status: "approved",
+      createdAt: "2026-12-20T01:00:00.000Z",
+      decidedAt: "2026-12-20T02:00:00.000Z"
+    };
+
+    const staffResolved = resolvePortalSchedule({
+      localSchedule,
+      localScheduleCellEdits: {},
+      localScheduleSubtitle: "휴가자 연차 2명",
+      publishedSheet: publishedWithTimestamp,
+      requests: [priorSwapReq]
+    });
+    const staffSheet = applyApprovedRequestsToSheet(
+      publishedWithTimestamp,
+      [priorSwapReq],
+      staffResolved.schedule,
+      staffResolved.scheduleCellEdits
+    );
+    const parkRow = staffSheet.rows.find((r) => r.member.name === "박종연")!;
+    const kimRow = staffSheet.rows.find((r) => r.member.name === "김지은")!;
+    expect(parkRow.days[24]).toBe("HD");
+    expect(kimRow.days[24]).toBe("off");
+
+    const staffOverlay = buildDailyPortalOverlay(
+      staffResolved.schedule,
+      staffSheet,
+      [priorSwapReq],
+      staffResolved.scheduleCellEdits
+    );
+    expect(staffOverlay["2026-12-25"].dutyChangesByRowId.lowerMorningStaff?.struckNames).toEqual([
+      "김지은"
+    ]);
+    expect(staffOverlay["2026-12-25"].dutyChangesByRowId.lowerMorningStaff?.addedNames).toEqual([
+      "박종연"
+    ]);
   });
 });

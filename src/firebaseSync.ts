@@ -319,8 +319,15 @@ export function subscribePublishedWorkResultMonth(
         callback(null);
         return;
       }
-      const data = docSnap.data() as { sheet?: StaffWorkResultSheet };
-      callback(data?.sheet ?? null);
+      const data = docSnap.data() as { sheet?: StaffWorkResultSheet; updatedAt?: string };
+      if (!data?.sheet) {
+        callback(null);
+        return;
+      }
+      callback({
+        ...data.sheet,
+        publishedAt: data.updatedAt ?? data.sheet.publishedAt
+      });
     },
     () => {
       callback(null);

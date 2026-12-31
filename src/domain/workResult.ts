@@ -92,6 +92,10 @@ export type StaffWorkResultSheet = {
   dailyHeadcounts: DailyHeadcount[];
   note: string;
   finalized: boolean;
+  publishedAt?: string;
+  publishedSchedule?: MonthSchedule;
+  publishedScheduleCellEdits?: Record<string, string>;
+  publishedScheduleSubtitle?: string;
 };
 
 export type LeaveMilestoneAlert = "month2" | "month11";

@@ -263,8 +263,22 @@ export function applyApprovedRequestsToSheet(
   scheduleCellEdits?: Record<string, string>
 ): StaffWorkResultSheet {
   const monthKey = workResultMonthKey(sheet.year, sheet.month);
+  const publishedAt = sheet.publishedAt;
   const approvedStaffReqs = requests
-    .filter((r) => r.monthKey === monthKey && r.group === "staff" && r.status === "approved")
+    .filter((r) => {
+      if (r.monthKey !== monthKey || r.group !== "staff" || r.status !== "approved") {
+        return false;
+      }
+      // 이미 관리자가 게시한 시점(publishedAt) 이전에 승인 완료된 요청은 게시된 결과표에
+      // 이미 반영되어 있으므로 재적용하지 않습니다 (기기별 로컬 근무표 차이로 인한 교대 반전 방지).
+      if (publishedAt) {
+        const effectiveAt = r.decidedAt || r.createdAt;
+        if (effectiveAt && effectiveAt <= publishedAt) {
+          return false;
+        }
+      }
+      return true;
+    })
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
   if (approvedStaffReqs.length === 0) return sheet;
@@ -688,6 +702,152 @@ export function buildDailyPortalOverlay(
   }
 
   return result;
+}
+
+export function extractMonthScheduleCellEdits(
+  scheduleCellEdits: Record<string, string>,
+  monthKey: string
+): Record<string, string> {
+  const prefix = `${monthKey}-`;
+  const filtered: Record<string, string> = {};
+  for (const [key, value] of Object.entries(scheduleCellEdits)) {
+    if (key.startsWith(prefix)) {
+      filtered[key] = value;
+    }
+  }
+  return filtered;
+}
+
+/**
+ * 직원 포털 화면에서 표시할 근무표와 셀 수정을 결정합니다.
+ * 1) 관리자가 게시한 스냅샷에 publishedSchedule이 있으면 그대로 사용 (약사/직원 수동 수정·일정·부제 100% 일치).
+ * 2) 이전 버전으로 게시되어 publishedSchedule이 없는 스냅샷이라도, 게시된 결과표의 HD/N 배정을 읽어
+ *    포털 근무표의 직원 당직(토요 07:15-11:15, 일·공휴일 08:00-12:00, 나이트 20:00-익일07:00)을 즉시 동기화합니다.
+ */
+export function resolvePortalSchedule(options: {
+  localSchedule: MonthSchedule;
+  localScheduleCellEdits: Record<string, string>;
+  localScheduleSubtitle: string;
+  publishedSheet: StaffWorkResultSheet | null;
+  requests: ScheduleChangeRequest[];
+}): {
+  schedule: MonthSchedule;
+  scheduleCellEdits: Record<string, string>;
+  scheduleSubtitle: string;
+} {
+  const {
+    localSchedule,
+    localScheduleCellEdits,
+    localScheduleSubtitle,
+    publishedSheet,
+    requests
+  } = options;
+
+  if (
+    !publishedSheet ||
+    publishedSheet.year !== localSchedule.year ||
+    publishedSheet.month !== localSchedule.month
+  ) {
+    return {
+      schedule: localSchedule,
+      scheduleCellEdits: localScheduleCellEdits,
+      scheduleSubtitle: localScheduleSubtitle
+    };
+  }
+
+  if (
+    publishedSheet.publishedSchedule &&
+    publishedSheet.publishedSchedule.year === localSchedule.year &&
+    publishedSheet.publishedSchedule.month === localSchedule.month
+  ) {
+    return {
+      schedule: publishedSheet.publishedSchedule,
+      scheduleCellEdits: publishedSheet.publishedScheduleCellEdits ?? {},
+      scheduleSubtitle: publishedSheet.publishedScheduleSubtitle ?? localScheduleSubtitle
+    };
+  }
+
+  // 레거시 게시 스냅샷(publishedSchedule 없음): 결과표의 HD / N 배정으로 직원 당직 칸을 즉시 보정
+  const monthKey = workResultMonthKey(localSchedule.year, localSchedule.month);
+  const approvedStaffReqs = requests.filter(
+    (r) => r.monthKey === monthKey && r.group === "staff" && r.status === "approved"
+  );
+  const datesWithApprovedDayDutyReq = new Set(
+    approvedStaffReqs
+      .filter((r) => r.requestType === "duty_swap" || r.requestType === "duty_assign")
+      .map((r) => r.dateKey)
+  );
+  const datesWithApprovedNightReq = new Set(
+    approvedStaffReqs
+      .filter((r) => r.requestType === "night_change")
+      .map((r) => r.dateKey)
+  );
+
+  const cleanedEdits: Record<string, string> = { ...localScheduleCellEdits };
+  const nextDays = localSchedule.days.map((day) => {
+    let nextDay = day;
+
+    const hdNames = publishedSheet.rows
+      .filter((r) => r.member.role === "D" && r.days[day.day - 1] === "HD")
+      .map((r) => r.member.name);
+
+    if (!datesWithApprovedDayDutyReq.has(day.dateKey)) {
+      if (hdNames.length > 0) {
+        if (day.weekday === 6) {
+          nextDay = { ...nextDay, morningStaff: hdNames };
+          delete cleanedEdits[`${day.dateKey}:morningStaff`];
+        } else if (day.weekday === 0 || day.holiday) {
+          nextDay = { ...nextDay, lowerMorningStaff: hdNames };
+          delete cleanedEdits[`${day.dateKey}:lowerMorningStaff`];
+        }
+      }
+    } else if (hdNames.length > 0 && (day.weekday === 6 || day.weekday === 0 || day.holiday)) {
+      // 승인된 당직 교대가 있는 날: 게시된 결과표의 최종 HD 인원을 기준으로 교대 전 원래 당직자를 역산하여
+      // buildDailyPortalOverlay가 취소선/파란색 변경 인원을 반대로 표시하지 않도록 보정
+      const daySwapReqs = approvedStaffReqs
+        .filter((r) => r.dateKey === day.dateKey && r.requestType === "duty_swap" && r.swapTargetName?.trim())
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const lastSwap = daySwapReqs.at(-1);
+      if (lastSwap) {
+        const reqName = lastSwap.requesterName.trim();
+        const swapName = lastSwap.swapTargetName!.trim();
+        let preSwapNames: string[] | null = null;
+        if (hdNames.includes(swapName) && !hdNames.includes(reqName)) {
+          preSwapNames = hdNames.map((n) => (n === swapName ? reqName : n));
+        } else if (hdNames.includes(reqName) && !hdNames.includes(swapName)) {
+          preSwapNames = hdNames.map((n) => (n === reqName ? swapName : n));
+        }
+        if (preSwapNames) {
+          if (day.weekday === 6) {
+            nextDay = { ...nextDay, morningStaff: preSwapNames };
+            delete cleanedEdits[`${day.dateKey}:morningStaff`];
+          } else {
+            nextDay = { ...nextDay, lowerMorningStaff: preSwapNames };
+            delete cleanedEdits[`${day.dateKey}:lowerMorningStaff`];
+          }
+        }
+      }
+    }
+
+    if (!datesWithApprovedNightReq.has(day.dateKey)) {
+      const nightNames = publishedSheet.rows
+        .filter((r) => r.member.role === "N" && r.days[day.day - 1] === "N")
+        .map((r) => r.member.name);
+
+      if (nightNames.length > 0) {
+        nextDay = { ...nextDay, nightStaff: nightNames };
+        delete cleanedEdits[`${day.dateKey}:nightStaff`];
+      }
+    }
+
+    return nextDay;
+  });
+
+  return {
+    schedule: { ...localSchedule, days: nextDays },
+    scheduleCellEdits: cleanedEdits,
+    scheduleSubtitle: localScheduleSubtitle
+  };
 }
 
 export function encodeRequestTransferCode(request: ScheduleChangeRequest): string {
