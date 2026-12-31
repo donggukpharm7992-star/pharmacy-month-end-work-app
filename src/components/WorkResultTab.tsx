@@ -23,8 +23,9 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { buildMilestoneAlertKey, usePersistentAlertPopup } from "../alertPolicy";
 import {
+  buildCombinedLeaveFormsFileName,
+  buildCombinedLeaveFormsHtml,
   buildLeaveApplicationForms,
-  buildStandaloneLeaveFormHtml,
   formatLeaveDaysCount
 } from "../domain/leaveForm";
 import { MonthSchedule } from "../domain/schedule";
@@ -54,7 +55,6 @@ import {
   normalizeAttendanceCode,
   workResultCellKey
 } from "../domain/workResult";
-import { saveLeaveFormHtmlToFolder } from "../localFolderSave";
 import { getManagerStampDataUrl, managerStampUrl } from "../stampAsset";
 import { isViewerMode } from "../storage";
 import {
@@ -164,8 +164,8 @@ export function WorkResultTab({
     mailtoUrl: string;
     gmailUrl: string;
     excelLabel: string;
+    leaveFilename: string;
     leaveCount: number;
-    leaveFolderLabel: string;
   } | null>(null);
   const [publishingCloud, setPublishingCloud] = useState(false);
   const [togglingApproval, setTogglingApproval] = useState(false);
@@ -410,7 +410,7 @@ export function WorkResultTab({
     }
   }
 
-  function buildUniesMailUrls(excelFilename: string): {
+  function buildUniesMailUrls(excelFilename: string, leaveFilename: string): {
     mailtoUrl: string;
     gmailUrl: string;
   } {
@@ -419,18 +419,20 @@ export function WorkResultTab({
       approvedLeaveForms.length > 0
         ? approvedLeaveForms.map(
             (form, idx) =>
-              `${idx + 1}. ${form.requesterName} (${form.startDateKey}, ${form.requestTypeLabel} ${formatLeaveDaysCount(form.daysCount)}일) - ${form.fileName}`
+              `  ${idx + 1}. ${form.requesterName} (${form.startDateKey}, ${form.requestTypeLabel} ${formatLeaveDaysCount(form.daysCount)}일)`
           )
-        : ["(해당 월 승인된 휴가원 없음)"];
+        : ["  (해당 월 승인된 휴가원 없음)"];
 
     const body = [
       "안녕하세요, 동국대학교일산병원 약제팀입니다.",
       "",
       `${sheet.year}년 ${sheet.month}월 위탁직원 근무 결과표(약제팀 부서장 날인 완료) 및 승인된 휴가원 ${approvedLeaveForms.length}건을 송부드립니다.`,
       "",
-      "■ 첨부 서류 목록",
+      "■ 첨부 파일",
       `- 근무 결과표: ${excelFilename}`,
-      ...leaveSummaryLines.map((line) => `- 휴가원 ${line}`),
+      ...(approvedLeaveForms.length > 0
+        ? [`- 휴가원 (${approvedLeaveForms.length}건 통합본): ${leaveFilename}`, ...leaveSummaryLines]
+        : ["- 휴가원: 해당 월 승인 건 없음"]),
       "",
       "감사합니다."
     ].join("\n");
@@ -464,38 +466,45 @@ export function WorkResultTab({
     };
 
     const excelFilename = workResultApprovalExcelFilename(sheet.year, sheet.month);
-    let excelLabel = excelFilename;
-    let leaveFolderLabel = "";
+    const leaveFilename =
+      approvedLeaveForms.length > 0
+        ? buildCombinedLeaveFormsFileName(sheet.year, sheet.month)
+        : "";
 
     try {
-      // '근무 결과표만 인쇄' 화면 내용만 담은 결재본 엑셀(약제팀 도장 날인)을 지정 파일명으로 다운로드
+      // 1. '근무 결과표만 인쇄' 화면 내용만 담은 결재본 엑셀(약제팀 도장 날인) 다운로드
       await downloadStaffWorkResultExcel(stampedSheet, leaveRows, schedule, {
         workResultOnly: true,
         customFilename: excelFilename
       });
 
-      if (approvedLeaveForms.length > 0) {
+      // 2. 승인된 휴가원은 별도 폴더에 저장하지 않고 메일 첨부용 통합 파일로만 다운로드
+      if (approvedLeaveForms.length > 0 && leaveFilename) {
         const stampDataUrl = await getManagerStampDataUrl();
-        for (const form of approvedLeaveForms) {
-          const html = buildStandaloneLeaveFormHtml(form, stampDataUrl);
-          const saveRes = await saveLeaveFormHtmlToFolder({
-            year: sheet.year,
-            month: sheet.month,
-            filename: form.fileName,
-            htmlContent: html
-          });
-          if (saveRes.cancelled) break;
-          if (saveRes.folderLabel) leaveFolderLabel = saveRes.folderLabel;
-        }
+        const combinedHtml = buildCombinedLeaveFormsHtml(
+          approvedLeaveForms,
+          leaveFilename.replace(/\.html$/i, ""),
+          stampDataUrl
+        );
+        const url = URL.createObjectURL(
+          new Blob([combinedHtml], { type: "text/html;charset=utf-8" })
+        );
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = leaveFilename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
 
-      const { mailtoUrl, gmailUrl } = buildUniesMailUrls(excelFilename);
+      const { mailtoUrl, gmailUrl } = buildUniesMailUrls(excelFilename, leaveFilename);
       setMailDispatchInfo({
         mailtoUrl,
         gmailUrl,
-        excelLabel,
-        leaveCount: approvedLeaveForms.length,
-        leaveFolderLabel
+        excelLabel: excelFilename,
+        leaveFilename,
+        leaveCount: approvedLeaveForms.length
       });
 
       const mailLink = document.createElement("a");
@@ -505,11 +514,11 @@ export function WorkResultTab({
       mailLink.remove();
 
       setStatusMessage(
-        `근무 결과표 하단 '약제팀' 란에 부서장 도장을 날인하고, 결재본 엑셀("${excelFilename}") 다운로드·승인 휴가원 ${approvedLeaveForms.length}건 저장 및 ${UNIES_REPORT_EMAIL} 메일 전송 창을 열었습니다.`
+        `근무 결과표 하단 '약제팀' 란에 부서장 도장을 날인하고, 메일 첨부용 파일("${excelFilename}"${leaveFilename ? ` + "${leaveFilename}"` : ""}) 다운로드 및 ${UNIES_REPORT_EMAIL} 메일 창을 열었습니다.`
       );
     } catch {
       setStatusMessage(
-        "결재 도장은 날인되었으나 파일 저장 중 일부 오류가 발생했습니다. 아래 버튼으로 다시 저장하거나 메일을 열어주세요."
+        "결재 도장은 날인되었으나 파일 준비 중 일부 오류가 발생했습니다. 다시 시도해 주세요."
       );
     } finally {
       setApprovingAndMailing(false);
@@ -734,8 +743,8 @@ export function WorkResultTab({
                   </strong>
                   <span>
                     첨부 파일: <code>{mailDispatchInfo.excelLabel}</code>
-                    {mailDispatchInfo.leaveCount > 0
-                      ? ` + 휴가원 ${mailDispatchInfo.leaveCount}건${mailDispatchInfo.leaveFolderLabel ? ` (${mailDispatchInfo.leaveFolderLabel})` : ""}`
+                    {mailDispatchInfo.leaveCount > 0 && mailDispatchInfo.leaveFilename
+                      ? <> + <code>{mailDispatchInfo.leaveFilename}</code> (승인 휴가원 {mailDispatchInfo.leaveCount}건)</>
                       : " (승인된 휴가원 없음)"}
                   </span>
                 </div>
@@ -1273,8 +1282,8 @@ export function WorkResultTab({
                   </strong>
                   <span>
                     첨부 파일: <code>{mailDispatchInfo.excelLabel}</code>
-                    {mailDispatchInfo.leaveCount > 0
-                      ? ` + 휴가원 ${mailDispatchInfo.leaveCount}건${mailDispatchInfo.leaveFolderLabel ? ` (${mailDispatchInfo.leaveFolderLabel})` : ""}`
+                    {mailDispatchInfo.leaveCount > 0 && mailDispatchInfo.leaveFilename
+                      ? <> + <code>{mailDispatchInfo.leaveFilename}</code> (승인 휴가원 {mailDispatchInfo.leaveCount}건)</>
                       : " (승인된 휴가원 없음)"}
                   </span>
                 </div>

@@ -429,6 +429,54 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+export function buildCombinedLeaveFormsFileName(year: number, month: number): string {
+  return `약제팀 위탁직원 휴가원 ${year}.${String(month).padStart(2, "0")}.html`;
+}
+
+/**
+ * 해당 월 승인된 휴가원 전체를 1페이지당 1건(A4 세로)으로 합친 메일 첨부용 HTML 문서 생성
+ */
+export function buildCombinedLeaveFormsHtml(
+  forms: LeaveApplicationForm[],
+  title: string,
+  stampDataUrl?: string
+): string {
+  const sheetsMarkup = forms
+    .map((form) => {
+      const single = buildStandaloneLeaveFormHtml(form, stampDataUrl);
+      const bodyMatch = /<body>([\s\S]*?)<\/body>/i.exec(single);
+      return bodyMatch ? bodyMatch[1].trim() : "";
+    })
+    .filter(Boolean)
+    .join('\n<div class="page-break"></div>\n');
+
+  const base =
+    forms.length > 0
+      ? buildStandaloneLeaveFormHtml(forms[0], stampDataUrl)
+      : "";
+  const styleMatch = /<style>([\s\S]*?)<\/style>/i.exec(base);
+  const styleCss = styleMatch ? styleMatch[1] : "";
+
+  return `<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+${styleCss}
+    .sheet { margin-bottom: 24px; }
+    .page-break { page-break-after: always; break-after: page; height: 0; }
+    @media print {
+      .sheet { margin-bottom: 0; }
+    }
+  </style>
+</head>
+<body>
+${sheetsMarkup}
+</body>
+</html>`;
+}
+
 /**
  * 휴가원 폴더에 저장되는 독립 실행형(인쇄/보관용) HTML 문서 생성
  * - (주) 유니에스 휴가신청서 양식을 그대로 구현

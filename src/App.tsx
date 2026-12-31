@@ -84,13 +84,7 @@ import {
   scheduleDutyRows
 } from "./scheduleExcel";
 import { AssignmentExcelCell, downloadAssignmentExcel } from "./assignmentExcel";
-import { AUTO_SAVE_FOLDER_CONFIG, isFolderPickerSupported, saveLeaveFormHtmlToFolder } from "./localFolderSave";
-import { getManagerStampDataUrl } from "./stampAsset";
-import {
-  buildLeaveApplicationForms,
-  buildStandaloneLeaveFormHtml,
-  isLeaveFormRequestType
-} from "./domain/leaveForm";
+import { AUTO_SAVE_FOLDER_CONFIG, isFolderPickerSupported } from "./localFolderSave";
 import { WorkResultPrintTarget, WorkResultTab } from "./components/WorkResultTab";
 import { SchedulePortalView } from "./components/SchedulePortalView";
 import {
@@ -1501,28 +1495,6 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
         [request.monthKey]: nextMonthEdits
       }));
       setAppliedPortalRequestIds((current) => ({ ...current, [request.id]: true }));
-
-      // 직원 휴가 승인 시 부서장 도장이 날인된 휴가원을 로컬 휴가원 폴더에 자동 저장
-      if (isLeaveFormRequestType(updatedReq.requestType)) {
-        const forms = buildLeaveApplicationForms({
-          requests: [updatedReq],
-          leaveRows: staffAnnualLeaveRows,
-          monthKey: updatedReq.monthKey
-        });
-        const form = forms[0];
-        if (form) {
-          const [yStr, mStr] = form.monthKey.split("-");
-          void getManagerStampDataUrl().then((stampDataUrl) =>
-            saveLeaveFormHtmlToFolder({
-              year: Number(yStr) || year,
-              month: Number(mStr) || month,
-              filename: form.fileName,
-              htmlContent: buildStandaloneLeaveFormHtml(form, stampDataUrl),
-              silentOnlyLocal: true
-            })
-          );
-        }
-      }
 
       if (firebaseReady && authUser && request.monthKey === currentWorkResultMonthKey) {
         const nextSheet = buildStaffWorkResultSheet({
