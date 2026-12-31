@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "약제팀 근무표 · 휴가·당직 신청",
+  "short_name": "약제팀 근무표",
+  "description": "약제팀 직원·약사 근무표 확인 및 변경·휴가·당직 신청",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e4e4e4",
+  "theme_color": "#f38f49",
+  "icons": [
+    {
+      "src": "../app-icon-v2.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

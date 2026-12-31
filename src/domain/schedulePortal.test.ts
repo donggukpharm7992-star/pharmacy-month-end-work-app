@@ -20,17 +20,26 @@ import {
 } from "./workResult";
 
 describe("schedulePortal helpers", () => {
-  it("builds and parses monthly portal URLs", () => {
+  it("builds clean permanent /p/ portal URLs and parses both /p/ and legacy query params", () => {
     const url = buildMonthlyPortalUrl(
       "https://donggukpharm7992-star.github.io/pharmacy-month-end-work-app/",
       2026,
       12
     );
     expect(url).toBe(
-      "https://donggukpharm7992-star.github.io/pharmacy-month-end-work-app/?mode=portal&month=2026-12"
+      "https://donggukpharm7992-star.github.io/pharmacy-month-end-work-app/p/"
     );
-    const parsed = parsePortalParams(new URL(url).search);
-    expect(parsed).toEqual({ isPortal: true, year: 2026, month: 12 });
+    expect(
+      buildMonthlyPortalUrl(
+        "https://donggukpharm7992-star.github.io/pharmacy-month-end-work-app/p/"
+      )
+    ).toBe("https://donggukpharm7992-star.github.io/pharmacy-month-end-work-app/p/");
+
+    const parsedNew = parsePortalParams(new URL(url).search, new URL(url).pathname);
+    expect(parsedNew).toEqual({ isPortal: true });
+
+    const parsedLegacy = parsePortalParams("?mode=portal&month=2026-12", "/pharmacy-month-end-work-app/");
+    expect(parsedLegacy).toEqual({ isPortal: true, year: 2026, month: 12 });
   });
 
   it("applies approved duty swap and training requests directly to staff work result edits", () => {

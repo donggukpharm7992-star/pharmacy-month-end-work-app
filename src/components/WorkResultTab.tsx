@@ -202,10 +202,10 @@ export function WorkResultTab({
     try {
       await navigator.clipboard.writeText(portalUrl);
       setStatusMessage(
-        `${sheet.year}년 ${sheet.month}월 근무표 신청 링크를 복사했습니다. 직원·약사에게 공유해 주세요.`
+        `직원 전용 신청 링크(${portalUrl})를 복사했습니다. 매월 같은 링크로 공유할 수 있습니다.`
       );
     } catch {
-      window.prompt("아래 월별 신청 링크를 복사해 공유하세요.", portalUrl);
+      window.prompt("아래 직원 전용 신청 링크를 복사해 공유하세요.", portalUrl);
     }
   }
 
@@ -404,12 +404,12 @@ export function WorkResultTab({
           <div className="wr-portal-bar-title">
             <Link2 size={16} />
             <strong>
-              {sheet.year}년 {sheet.month}월 근무표 변경 · 휴가 · 당직 신청 링크
+              직원·약사 전용 근무표 변경 · 휴가 · 당직 신청 링크 (고정 주소)
             </strong>
           </div>
           <p>
-            매월 선택된 월의 근무표와 자동 연동됩니다. 직원·약사가 링크에서 휴가·당직·신입 교육을
-            입력하면 관리자 승인 후 근무 결과표에 바로 반영됩니다.
+            매월 바뀌지 않는 전용 링크(<code>/p/</code>)입니다. 모바일 홈 화면에 설치해도 관리자
+            화면 없이 직원 전용 신청 화면만 열립니다.
           </p>
         </div>
         <div className="wr-portal-bar-actions">
@@ -465,7 +465,7 @@ export function WorkResultTab({
             rel="noopener noreferrer"
             className="wr-portal-link-btn"
           >
-            <ExternalLink size={15} /> 월별 신청·확인 링크 열기
+            <ExternalLink size={15} /> 직원 전용 링크 열기
           </a>
           <button type="button" className="quiet" onClick={handleCopyPortalLink}>
             <Copy size={15} /> 링크 복사

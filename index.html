@@ -3,6 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        if (params.get("mode") === "portal") {
+          var month = params.get("month");
+          var target = new URL("./p/", window.location.href);
+          if (month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+            target.searchParams.set("month", month);
+          }
+          window.location.replace(target.toString());
+        }
+      })();
+    </script>
     <title>약제팀 월말 업무 및 일정 관리</title>
     <link rel="icon" type="image/png" href="./app-icon-v2.png" />
     <link rel="manifest" href="./manifest.webmanifest" />

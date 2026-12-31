@@ -60,7 +60,7 @@ type SchedulePortalViewProps = {
   onApproveSwapRequest: (request: ScheduleChangeRequest, approverName: string) => void;
   onRejectSwapRequest: (requestId: string) => void;
   onMoveMonth: (direction: -1 | 1) => void;
-  onReturnAdmin: () => void;
+  onReturnAdmin?: () => void;
   firebaseReady: boolean;
   authUser: AuthUserSummary | null;
   onSignInGoogle: () => Promise<void>;
@@ -583,9 +583,11 @@ export function SchedulePortalView({
               <ChevronRight size={16} />
             </button>
           </div>
-          <button type="button" className="quiet" onClick={onReturnAdmin}>
-            <ArrowLeft size={15} /> 관리자 화면
-          </button>
+          {onReturnAdmin && (
+            <button type="button" className="quiet" onClick={onReturnAdmin}>
+              <ArrowLeft size={15} /> 관리자 화면
+            </button>
+          )}
         </div>
       </header>
 

@@ -394,13 +394,21 @@ function downloadExcelFile(
   URL.revokeObjectURL(url);
 }
 
-export default function App() {
-  const initialPortal = useMemo(() => parsePortalParams(window.location.search), []);
-  const [isPortalMode, setIsPortalMode] = useState(initialPortal.isPortal);
+export default function App({ lockedPortal = false }: { lockedPortal?: boolean } = {}) {
+  const initialPortal = useMemo(
+    () => parsePortalParams(window.location.search, window.location.pathname),
+    []
+  );
+  const [isPortalMode, setIsPortalMode] = useState(lockedPortal || initialPortal.isPortal);
+  const isPortalActive = lockedPortal || isPortalMode;
   const [activeTab, setActiveTab] = useState<MainTab>("schedule");
   const [selectedDate, setSelectedDate] = useState(() => {
     if (initialPortal.year && initialPortal.month) {
       return new Date(initialPortal.year, initialPortal.month - 1, 1);
+    }
+    if (lockedPortal || initialPortal.isPortal) {
+      const today = new Date();
+      return new Date(today.getFullYear(), today.getMonth(), 1);
     }
     const stored = appStorage.getItem("pharmacy-app-selected-month");
     if (stored && /^\d{4}-(0[1-9]|1[0-2])$/.test(stored)) {
@@ -1398,7 +1406,7 @@ export default function App() {
     return () => window.removeEventListener("afterprint", finishPrinting);
   }, []);
 
-  if (isPortalMode) {
+  if (isPortalActive) {
     const nightStaffNames = lists.nightStaffPositions.flat().filter(Boolean);
     const allPharmacistNames = Array.from(
       new Set([...lists.nightPharmacists, ...lists.weekendPharmacists])
@@ -1420,14 +1428,18 @@ export default function App() {
         }
         onRejectSwapRequest={handleRejectPortalRequest}
         onMoveMonth={moveMonth}
-        onReturnAdmin={() => {
-          const url = new URL(window.location.href);
-          url.searchParams.delete("mode");
-          url.searchParams.delete("month");
-          window.history.replaceState({}, "", url.toString());
-          setIsPortalMode(false);
-          setActiveTab("workResult");
-        }}
+        onReturnAdmin={
+          lockedPortal
+            ? undefined
+            : () => {
+                const url = new URL(window.location.href);
+                url.searchParams.delete("mode");
+                url.searchParams.delete("month");
+                window.history.replaceState({}, "", url.toString());
+                setIsPortalMode(false);
+                setActiveTab("workResult");
+              }
+        }
         firebaseReady={firebaseReady}
         authUser={authUser}
         onSignInGoogle={handleSignInGoogle}

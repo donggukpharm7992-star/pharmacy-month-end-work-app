@@ -95,24 +95,32 @@ export function requestTypeToAttendanceCode(type: PortalRequestType): Attendance
 
 export function buildMonthlyPortalUrl(
   baseHref: string,
-  year: number,
-  month: number
+  _year?: number,
+  _month?: number
 ): string {
   const url = new URL(baseHref);
   url.search = "";
   url.hash = "";
-  url.searchParams.set("mode", "portal");
-  url.searchParams.set("month", workResultMonthKey(year, month));
+  const normalizedPath = url.pathname
+    .replace(/\/index\.html$/i, "/")
+    .replace(/\/p\/?$/i, "/");
+  url.pathname = normalizedPath.endsWith("/")
+    ? `${normalizedPath}p/`
+    : `${normalizedPath}/p/`;
   return url.toString();
 }
 
-export function parsePortalParams(search: string): {
+export function parsePortalParams(
+  search: string,
+  pathname: string = ""
+): {
   isPortal: boolean;
   year?: number;
   month?: number;
 } {
   const params = new URLSearchParams(search);
-  const isPortal = params.get("mode") === "portal";
+  const isPortalPath = /\/p(?:\/(?:index\.html)?)?$/i.test(pathname);
+  const isPortal = isPortalPath || params.get("mode") === "portal";
   const monthParam = params.get("month");
   if (monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam)) {
     const [year, month] = monthParam.split("-").map(Number);

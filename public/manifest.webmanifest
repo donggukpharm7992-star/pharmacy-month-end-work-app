@@ -1,8 +1,10 @@
 {
+  "id": "./",
   "name": "약제팀 월말 업무 및 일정 관리",
   "short_name": "약제팀 업무",
   "description": "약제팀 근무표, 업무 분장, 월말 결재 서류 및 체크리스트 관리",
-  "start_url": ".",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#e4e4e4",
   "theme_color": "#f38f49",
