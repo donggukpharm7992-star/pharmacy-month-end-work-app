@@ -4750,3 +4750,23 @@ button:disabled {
     font-size: 19px;
   }
 }
+
+.wr-mail-sent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #1e7d53;
+  background: #eafaf2;
+  color: #145a3a;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.wr-output-accordion-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

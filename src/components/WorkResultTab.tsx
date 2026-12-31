@@ -23,11 +23,14 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { buildMilestoneAlertKey, usePersistentAlertPopup } from "../alertPolicy";
 import {
-  buildCombinedLeaveFormsFileName,
-  buildCombinedLeaveFormsHtml,
   buildLeaveApplicationForms,
   formatLeaveDaysCount
 } from "../domain/leaveForm";
+import {
+  buildCombinedLeaveFormsPdfFileName,
+  buildLeaveFormsPdfBytes,
+  downloadLeaveFormsPdf
+} from "../leaveFormPdf";
 import { MonthSchedule } from "../domain/schedule";
 import {
   buildMonthlyPortalUrl,
@@ -60,7 +63,7 @@ import {
   normalizeAttendanceCode,
   workResultCellKey
 } from "../domain/workResult";
-import { getManagerStampDataUrl, managerStampUrl } from "../stampAsset";
+import { managerStampUrl } from "../stampAsset";
 import { isViewerMode } from "../storage";
 import {
   buildStaffWorkResultWorkbook,
@@ -183,6 +186,7 @@ export function WorkResultTab({
   const [connectedFolderName, setConnectedFolderName] = useState("");
   const [staffApprovalOpen, setStaffApprovalOpen] = useState(true);
   const [staffProcessedOpen, setStaffProcessedOpen] = useState(false);
+  const [outputAccordionOpen, setOutputAccordionOpen] = useState(false);
   const [pharmacistApprovalOpen, setPharmacistApprovalOpen] = useState(true);
   const [pharmacistProcessedOpen, setPharmacistProcessedOpen] = useState(false);
 
@@ -482,7 +486,7 @@ export function WorkResultTab({
     const excelFilename = workResultApprovalExcelFilename(sheet.year, sheet.month);
     const leaveFilename =
       approvedLeaveForms.length > 0
-        ? buildCombinedLeaveFormsFileName(sheet.year, sheet.month)
+        ? buildCombinedLeaveFormsPdfFileName(sheet.year, sheet.month)
         : "";
 
     const { subject, body, mailtoUrl, gmailUrl } = buildUniesMailContent(
@@ -508,18 +512,13 @@ export function WorkResultTab({
         }
       ];
 
-      // 2. 승인된 휴가원 통합본(부서장 도장 날인 포함) 바이트 생성
+      // 2. 승인된 휴가원 통합본 PDF(A4 · 직원 이름순 · 부서장 도장 날인 포함) 바이트 생성
       if (approvedLeaveForms.length > 0 && leaveFilename) {
-        const stampDataUrl = await getManagerStampDataUrl();
-        const combinedHtml = buildCombinedLeaveFormsHtml(
-          approvedLeaveForms,
-          leaveFilename.replace(/\.html$/i, ""),
-          stampDataUrl
-        );
+        const pdfBytes = await buildLeaveFormsPdfBytes(approvedLeaveForms);
         attachments.push({
           filename: leaveFilename,
-          mimeType: "text/html; charset=UTF-8",
-          bytes: new TextEncoder().encode(combinedHtml)
+          mimeType: "application/pdf",
+          bytes: pdfBytes
         });
       }
 
@@ -834,6 +833,20 @@ export function WorkResultTab({
                   >
                     <Download size={14} /> 결재본 엑셀 내려받기
                   </button>
+                  {mailDispatchInfo.leaveCount > 0 && mailDispatchInfo.leaveFilename && (
+                    <button
+                      type="button"
+                      className="quiet"
+                      onClick={() =>
+                        void downloadLeaveFormsPdf(
+                          approvedLeaveForms,
+                          mailDispatchInfo.leaveFilename
+                        )
+                      }
+                    >
+                      <Download size={14} /> 휴가원 PDF 내려받기
+                    </button>
+                  )}
                   {!mailDispatchInfo.sentDirectly && (
                     <button
                       type="button"
@@ -1262,55 +1275,6 @@ export function WorkResultTab({
                 )}
                 <button
                   type="button"
-                  className="wr-approve-stamp-btn"
-                  disabled={isViewerMode || approvingAndMailing}
-                  onClick={() => void handleApproveAndSendWorkResult()}
-                  title={`근무 결과표 하단 약제팀 란에 도장을 날인하고 휴가원과 함께 ${UNIES_REPORT_EMAIL}으로 메일 전송`}
-                >
-                  <Stamp size={15} />{" "}
-                  {approvingAndMailing
-                    ? "결재·메일 준비 중..."
-                    : isManagerApproved
-                      ? "결재 재전송 (seun@unies.com)"
-                      : "근무 결과표 결재 확인"}
-                </button>
-                {isManagerApproved && !isViewerMode && (
-                  <button
-                    type="button"
-                    className="quiet"
-                    onClick={handleClearManagerApproval}
-                  >
-                    도장 해제
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className={`work-result-output-bar ${isFinalized ? "highlighted" : ""}`}>
-              <div className="output-group">
-                <span className="output-group-label">양식 인쇄</span>
-                <button type="button" onClick={() => onPrintWorkResult("both")}>
-                  <Printer size={15} /> 결과표 + 연차현황 일괄 인쇄
-                </button>
-                <button
-                  type="button"
-                  className="quiet"
-                  onClick={() => onPrintWorkResult("result")}
-                >
-                  <Printer size={15} /> 근무 결과표만 인쇄
-                </button>
-                <button
-                  type="button"
-                  className="quiet"
-                  onClick={() => onPrintWorkResult("leave")}
-                >
-                  <Printer size={15} /> 연차 현황만 인쇄
-                </button>
-              </div>
-              <div className="output-group">
-                <span className="output-group-label">폴더 저장 / 엑셀</span>
-                <button
-                  type="button"
                   className="wr-save-btn"
                   disabled={savingFolder}
                   onClick={() => handleSaveToFolder(false)}
@@ -1320,71 +1284,114 @@ export function WorkResultTab({
                     ? "저장 중..."
                     : connectedFolderName
                       ? `${sheet.year}년 폴더에 저장 (${connectedFolderName})`
-                      : `${sheet.year}년 폴더에 저장 (.xlsx)`}
+                      : `${sheet.year}년 폴더에 저장`}
                 </button>
-                {folderApiSupported && (
+                <button
+                  type="button"
+                  className="wr-approve-stamp-btn"
+                  disabled={isViewerMode || approvingAndMailing}
+                  onClick={() => void handleApproveAndSendWorkResult()}
+                  title={`근무 결과표 하단 약제팀 란에 도장을 날인하고 휴가원 PDF와 함께 ${UNIES_REPORT_EMAIL}으로 자동 발송`}
+                >
+                  <Stamp size={15} />{" "}
+                  {approvingAndMailing
+                    ? "발송 중..."
+                    : isManagerApproved
+                      ? "결재 재전송 (seun@unies.com)"
+                      : "근무 결과표 결재 확인"}
+                </button>
+                {mailDispatchInfo?.sentDirectly && (
+                  <span
+                    className="wr-mail-sent-pill"
+                    title={`${mailDispatchInfo.excelLabel}${mailDispatchInfo.leaveFilename ? ` + ${mailDispatchInfo.leaveFilename}` : ""}`}
+                  >
+                    <CheckCircle2 size={14} /> 메일 발송 완료
+                    {mailDispatchInfo.sentAtLabel ? ` (${mailDispatchInfo.sentAtLabel})` : ""}
+                  </span>
+                )}
+                {mailDispatchInfo && !mailDispatchInfo.sentDirectly && mailDispatchInfo.enableGmailApiUrl && (
+                  <a
+                    href={mailDispatchInfo.enableGmailApiUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="wr-approve-btn"
+                  >
+                    <ExternalLink size={14} /> Gmail API 활성화
+                  </a>
+                )}
+                {mailDispatchInfo && !mailDispatchInfo.sentDirectly && (
+                  <button
+                    type="button"
+                    className="wr-approve-btn"
+                    disabled={approvingAndMailing}
+                    onClick={() => void handleApproveAndSendWorkResult()}
+                  >
+                    <Mail size={14} /> 다시 발송
+                  </button>
+                )}
+                {isManagerApproved && !isViewerMode && (
                   <button
                     type="button"
                     className="quiet"
-                    disabled={savingFolder}
-                    onClick={() => handleSaveToFolder(true)}
+                    onClick={handleClearManagerApproval}
                   >
-                    {connectedFolderName ? "저장 폴더 변경" : "근무표 폴더 연결"}
+                    도장 해제
                   </button>
                 )}
                 <button
                   type="button"
-                  className="quiet"
-                  disabled={downloadingExcel}
-                  onClick={handleDownloadExcel}
+                  className="quiet wr-output-accordion-btn"
+                  aria-expanded={outputAccordionOpen}
+                  onClick={() => setOutputAccordionOpen((open) => !open)}
                 >
-                  <Download size={15} /> {downloadingExcel ? "생성 중..." : "엑셀 다운로드 후 인쇄"}
+                  {outputAccordionOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  인쇄 · 엑셀 설정
                 </button>
               </div>
             </div>
 
-            <div className="wr-folder-hint">
-              <strong>자동 저장 경로:</strong>{" "}
-              <code>{expectedWorkResultSavePath(sheet.year, sheet.month)}</code>{" "}
-              <span>
-                (최초 1회 상위 <code>{WORK_RESULT_ROOT_FOLDER_PATH}</code> 폴더를 연결하면 연도 변경 시{" "}
-                <code>2026년 · 2027년 · 2028년</code> 하위 폴더가 자동 생성되어 저장됩니다.)
-              </span>
-            </div>
-
-            {statusMessage && (
-              <p className="wr-status-message" role="status">
-                {statusMessage}
-              </p>
-            )}
-
-            {mailDispatchInfo && (
-              <div className="wr-mail-dispatch-bar">
-                <div>
-                  <strong>
-                    <Mail size={14} />{" "}
-                    {mailDispatchInfo.sentDirectly
-                      ? `${UNIES_REPORT_EMAIL} 파일 첨부 자동 발송 완료 (${mailDispatchInfo.sentAtLabel ?? ""})`
-                      : `${UNIES_REPORT_EMAIL} 자동 발송 설정 확인 필요`}
-                  </strong>
-                  <span>
-                    첨부 파일: <code>{mailDispatchInfo.excelLabel}</code>
-                    {mailDispatchInfo.leaveCount > 0 && mailDispatchInfo.leaveFilename
-                      ? <> + <code>{mailDispatchInfo.leaveFilename}</code> (승인 휴가원 {mailDispatchInfo.leaveCount}건)</>
-                      : " (승인된 휴가원 없음)"}
-                  </span>
+            {outputAccordionOpen && (
+              <div className={`work-result-output-bar ${isFinalized ? "highlighted" : ""}`}>
+                <div className="output-group">
+                  <span className="output-group-label">양식 인쇄</span>
+                  <button type="button" onClick={() => onPrintWorkResult("both")}>
+                    <Printer size={15} /> 결과표 + 연차현황 일괄 인쇄
+                  </button>
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() => onPrintWorkResult("result")}
+                  >
+                    <Printer size={15} /> 근무 결과표만 인쇄
+                  </button>
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() => onPrintWorkResult("leave")}
+                  >
+                    <Printer size={15} /> 연차 현황만 인쇄
+                  </button>
                 </div>
-                <div className="wr-mail-dispatch-actions">
-                  {mailDispatchInfo.enableGmailApiUrl && (
-                    <a
-                      href={mailDispatchInfo.enableGmailApiUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="wr-approve-stamp-btn"
+                <div className="output-group">
+                  <span className="output-group-label">엑셀 / 저장 설정</span>
+                  {folderApiSupported && (
+                    <button
+                      type="button"
+                      className="quiet"
+                      disabled={savingFolder}
+                      onClick={() => handleSaveToFolder(true)}
                     >
-                      <ExternalLink size={14} /> Gmail API 1회 활성화하기
-                    </a>
+                      {connectedFolderName ? "저장 폴더 변경" : "근무표 폴더 연결"}
+                    </button>
                   )}
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={downloadingExcel}
+                    onClick={handleDownloadExcel}
+                  >
+                    <Download size={15} /> {downloadingExcel ? "생성 중..." : "엑셀 다운로드 후 인쇄"}
+                  </button>
                   <button
                     type="button"
                     className="quiet"
@@ -1395,25 +1402,43 @@ export function WorkResultTab({
                         schedule,
                         {
                           workResultOnly: true,
-                          customFilename: mailDispatchInfo.excelLabel
+                          customFilename: workResultApprovalExcelFilename(sheet.year, sheet.month)
                         }
                       )
                     }
                   >
-                    <Download size={14} /> 결재본 엑셀 내려받기
+                    <Download size={15} /> 결재본 엑셀 내려받기
                   </button>
-                  {!mailDispatchInfo.sentDirectly && (
+                  {approvedLeaveForms.length > 0 && (
                     <button
                       type="button"
-                      className="wr-approve-btn"
-                      disabled={approvingAndMailing}
-                      onClick={() => void handleApproveAndSendWorkResult()}
+                      className="quiet"
+                      onClick={() =>
+                        void downloadLeaveFormsPdf(
+                          approvedLeaveForms,
+                          buildCombinedLeaveFormsPdfFileName(sheet.year, sheet.month)
+                        )
+                      }
                     >
-                      <Mail size={14} /> 다시 자동 발송
+                      <Download size={15} /> 휴가원 PDF 내려받기
                     </button>
                   )}
                 </div>
+                <div className="wr-folder-hint">
+                  <strong>자동 저장 경로:</strong>{" "}
+                  <code>{expectedWorkResultSavePath(sheet.year, sheet.month)}</code>{" "}
+                  <span>
+                    (최초 1회 상위 <code>{WORK_RESULT_ROOT_FOLDER_PATH}</code> 폴더를 연결하면 연도 변경 시{" "}
+                    <code>2026년 · 2027년 · 2028년</code> 하위 폴더가 자동 생성되어 저장됩니다.)
+                  </span>
+                </div>
               </div>
+            )}
+
+            {statusMessage && (
+              <p className="wr-status-message" role="status">
+                {statusMessage}
+              </p>
             )}
 
             <div className="wr-code-legend">
