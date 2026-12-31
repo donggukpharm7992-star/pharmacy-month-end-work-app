@@ -165,7 +165,47 @@ export async function signInWithGoogle(): Promise<AuthUserSummary | null> {
   }
 }
 
+let cachedGmailAccessToken: { token: string; expiresAt: number } | null = null;
+
+/**
+ * Gmail API(파일 첨부 자동 발송) 호출용 OAuth Access Token을 획득합니다.
+ * - 기존 Firebase Google 로그인에 gmail.send 권한을 추가 요청합니다.
+ */
+export async function requestGmailSendAccessToken(
+  loginHintEmail?: string
+): Promise<string> {
+  if (cachedGmailAccessToken && Date.now() < cachedGmailAccessToken.expiresAt) {
+    return cachedGmailAccessToken.token;
+  }
+  const fb = ensureFirebase();
+  if (!fb) {
+    throw new Error("Firebase가 연결되지 않았습니다.");
+  }
+  await setPersistence(fb.auth, browserLocalPersistence);
+  const provider = new GoogleAuthProvider();
+  provider.addScope("https://www.googleapis.com/auth/gmail.send");
+  if (loginHintEmail?.trim()) {
+    provider.setCustomParameters({ login_hint: loginHintEmail.trim() });
+  }
+  const result = await signInWithPopup(fb.auth, provider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  const accessToken = credential?.accessToken;
+  if (!accessToken) {
+    throw new Error("Google 메일 전송 권한 토큰을 받지 못했습니다. 다시 시도해 주세요.");
+  }
+  cachedGmailAccessToken = {
+    token: accessToken,
+    expiresAt: Date.now() + 45 * 60 * 1000
+  };
+  return accessToken;
+}
+
+export function clearCachedGmailAccessToken(): void {
+  cachedGmailAccessToken = null;
+}
+
 export async function signOutGoogle(): Promise<void> {
+  cachedGmailAccessToken = null;
   const fb = ensureFirebase();
   if (!fb) return;
   await signOut(fb.auth);

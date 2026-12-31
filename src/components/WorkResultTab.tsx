@@ -45,6 +45,11 @@ import {
 } from "../domain/workConfirmation";
 import { AuthUserSummary } from "../firebaseSync";
 import {
+  GmailApiDisabledError,
+  GmailAttachment,
+  sendGmailWithAttachments
+} from "../gmailSend";
+import {
   ATTENDANCE_CODE_OPTIONS,
   AttendanceCode,
   MonthWorkResultEdits,
@@ -58,6 +63,7 @@ import {
 import { getManagerStampDataUrl, managerStampUrl } from "../stampAsset";
 import { isViewerMode } from "../storage";
 import {
+  buildStaffWorkResultWorkbook,
   downloadStaffWorkResultExcel,
   expectedWorkResultSavePath,
   getConnectedWorkResultFolderName,
@@ -161,6 +167,10 @@ export function WorkResultTab({
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [approvingAndMailing, setApprovingAndMailing] = useState(false);
   const [mailDispatchInfo, setMailDispatchInfo] = useState<{
+    sentDirectly: boolean;
+    sentAtLabel?: string;
+    enableGmailApiUrl?: string;
+    errorDetail?: string;
     mailtoUrl: string;
     gmailUrl: string;
     excelLabel: string;
@@ -410,7 +420,9 @@ export function WorkResultTab({
     }
   }
 
-  function buildUniesMailUrls(excelFilename: string, leaveFilename: string): {
+  function buildUniesMailContent(excelFilename: string, leaveFilename: string): {
+    subject: string;
+    body: string;
     mailtoUrl: string;
     gmailUrl: string;
   } {
@@ -426,7 +438,7 @@ export function WorkResultTab({
     const body = [
       "안녕하세요, 동국대학교일산병원 약제팀입니다.",
       "",
-      `${sheet.year}년 ${sheet.month}월 위탁직원 근무 결과표(약제팀 부서장 날인 완료) 및 승인된 휴가원 ${approvedLeaveForms.length}건을 송부드립니다.`,
+      `${sheet.year}년 ${sheet.month}월 위탁직원 근무 결과표(약제팀 부서장 날인 완료) 및 승인된 휴가원 ${approvedLeaveForms.length}건을 첨부하여 송부드립니다.`,
       "",
       "■ 첨부 파일",
       `- 근무 결과표: ${excelFilename}`,
@@ -440,6 +452,8 @@ export function WorkResultTab({
     const encodedSubject = encodeURIComponent(subject);
     const encodedBody = encodeURIComponent(body);
     return {
+      subject,
+      body,
       mailtoUrl: `mailto:${UNIES_REPORT_EMAIL}?subject=${encodedSubject}&body=${encodedBody}`,
       gmailUrl: `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(UNIES_REPORT_EMAIL)}&su=${encodedSubject}&body=${encodedBody}`
     };
@@ -471,14 +485,30 @@ export function WorkResultTab({
         ? buildCombinedLeaveFormsFileName(sheet.year, sheet.month)
         : "";
 
-    try {
-      // 1. '근무 결과표만 인쇄' 화면 내용만 담은 결재본 엑셀(약제팀 도장 날인) 다운로드
-      await downloadStaffWorkResultExcel(stampedSheet, leaveRows, schedule, {
-        workResultOnly: true,
-        customFilename: excelFilename
-      });
+    const { subject, body, mailtoUrl, gmailUrl } = buildUniesMailContent(
+      excelFilename,
+      leaveFilename
+    );
 
-      // 2. 승인된 휴가원은 별도 폴더에 저장하지 않고 메일 첨부용 통합 파일로만 다운로드
+    try {
+      // 1. '근무 결과표만 인쇄' 내용 + 약제팀 도장이 포함된 결재본 엑셀 바이트 생성
+      const workbook = await buildStaffWorkResultWorkbook(
+        stampedSheet,
+        leaveRows,
+        schedule,
+        { workResultOnly: true }
+      );
+      const excelBuffer = await workbook.xlsx.writeBuffer();
+      const attachments: GmailAttachment[] = [
+        {
+          filename: excelFilename,
+          mimeType:
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          bytes: new Uint8Array(excelBuffer)
+        }
+      ];
+
+      // 2. 승인된 휴가원 통합본(부서장 도장 날인 포함) 바이트 생성
       if (approvedLeaveForms.length > 0 && leaveFilename) {
         const stampDataUrl = await getManagerStampDataUrl();
         const combinedHtml = buildCombinedLeaveFormsHtml(
@@ -486,40 +516,65 @@ export function WorkResultTab({
           leaveFilename.replace(/\.html$/i, ""),
           stampDataUrl
         );
-        const url = URL.createObjectURL(
-          new Blob([combinedHtml], { type: "text/html;charset=utf-8" })
-        );
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = leaveFilename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        attachments.push({
+          filename: leaveFilename,
+          mimeType: "text/html; charset=UTF-8",
+          bytes: new TextEncoder().encode(combinedHtml)
+        });
       }
 
-      const { mailtoUrl, gmailUrl } = buildUniesMailUrls(excelFilename, leaveFilename);
+      // 3. Gmail API로 파일 2개를 실제 첨부하여 seun@unies.com으로 자동 발송
+      await sendGmailWithAttachments({
+        to: UNIES_REPORT_EMAIL,
+        subject,
+        bodyText: body,
+        attachments,
+        loginHintEmail: authUser?.email
+      });
+
+      const sentAtLabel = new Date().toLocaleTimeString("ko-KR", {
+        hour: "2-digit",
+        minute: "2-digit"
+      });
       setMailDispatchInfo({
+        sentDirectly: true,
+        sentAtLabel,
         mailtoUrl,
         gmailUrl,
         excelLabel: excelFilename,
         leaveFilename,
         leaveCount: approvedLeaveForms.length
       });
-
-      const mailLink = document.createElement("a");
-      mailLink.href = mailtoUrl;
-      document.body.appendChild(mailLink);
-      mailLink.click();
-      mailLink.remove();
-
       setStatusMessage(
-        `근무 결과표 하단 '약제팀' 란에 부서장 도장을 날인하고, 메일 첨부용 파일("${excelFilename}"${leaveFilename ? ` + "${leaveFilename}"` : ""}) 다운로드 및 ${UNIES_REPORT_EMAIL} 메일 창을 열었습니다.`
+        `근무 결과표 하단 '약제팀' 란에 도장을 날인하고, "${excelFilename}"${leaveFilename ? ` 및 "${leaveFilename}"` : ""} 파일을 자동 첨부하여 ${UNIES_REPORT_EMAIL}으로 발송 완료했습니다.`
       );
-    } catch {
-      setStatusMessage(
-        "결재 도장은 날인되었으나 파일 준비 중 일부 오류가 발생했습니다. 다시 시도해 주세요."
-      );
+    } catch (err) {
+      if (err instanceof GmailApiDisabledError) {
+        setMailDispatchInfo({
+          sentDirectly: false,
+          enableGmailApiUrl: err.enableUrl,
+          errorDetail: err.message,
+          mailtoUrl,
+          gmailUrl,
+          excelLabel: excelFilename,
+          leaveFilename,
+          leaveCount: approvedLeaveForms.length
+        });
+        setStatusMessage(err.message);
+      } else {
+        const detail =
+          err instanceof Error ? err.message : "Gmail 자동 발송 중 오류가 발생했습니다.";
+        setMailDispatchInfo({
+          sentDirectly: false,
+          errorDetail: detail,
+          mailtoUrl,
+          gmailUrl,
+          excelLabel: excelFilename,
+          leaveFilename,
+          leaveCount: approvedLeaveForms.length
+        });
+        setStatusMessage(`결재 도장은 날인되었으나 자동 메일 발송에 실패했습니다: ${detail}`);
+      }
     } finally {
       setApprovingAndMailing(false);
     }
@@ -739,7 +794,10 @@ export function WorkResultTab({
               <div className="wr-mail-dispatch-bar">
                 <div>
                   <strong>
-                    <Mail size={14} /> {UNIES_REPORT_EMAIL} 메일 전송 준비 완료
+                    <Mail size={14} />{" "}
+                    {mailDispatchInfo.sentDirectly
+                      ? `${UNIES_REPORT_EMAIL} 파일 첨부 자동 발송 완료 (${mailDispatchInfo.sentAtLabel ?? ""})`
+                      : `${UNIES_REPORT_EMAIL} 자동 발송 설정 확인 필요`}
                   </strong>
                   <span>
                     첨부 파일: <code>{mailDispatchInfo.excelLabel}</code>
@@ -749,17 +807,43 @@ export function WorkResultTab({
                   </span>
                 </div>
                 <div className="wr-mail-dispatch-actions">
-                  <a href={mailDispatchInfo.mailtoUrl} className="wr-approve-btn">
-                    <Mail size={14} /> 기본 메일 앱 열기
-                  </a>
-                  <a
-                    href={mailDispatchInfo.gmailUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="wr-portal-link-btn"
+                  {mailDispatchInfo.enableGmailApiUrl && (
+                    <a
+                      href={mailDispatchInfo.enableGmailApiUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="wr-approve-stamp-btn"
+                    >
+                      <ExternalLink size={14} /> Gmail API 1회 활성화하기
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() =>
+                      void downloadStaffWorkResultExcel(
+                        { ...sheet, managerApproved: true },
+                        leaveRows,
+                        schedule,
+                        {
+                          workResultOnly: true,
+                          customFilename: mailDispatchInfo.excelLabel
+                        }
+                      )
+                    }
                   >
-                    <ExternalLink size={14} /> Gmail 웹으로 보내기
-                  </a>
+                    <Download size={14} /> 결재본 엑셀 내려받기
+                  </button>
+                  {!mailDispatchInfo.sentDirectly && (
+                    <button
+                      type="button"
+                      className="wr-approve-btn"
+                      disabled={approvingAndMailing}
+                      onClick={() => void handleApproveAndSendWorkResult()}
+                    >
+                      <Mail size={14} /> 다시 자동 발송
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -1278,7 +1362,10 @@ export function WorkResultTab({
               <div className="wr-mail-dispatch-bar">
                 <div>
                   <strong>
-                    <Mail size={14} /> {UNIES_REPORT_EMAIL} 메일 전송 준비 완료
+                    <Mail size={14} />{" "}
+                    {mailDispatchInfo.sentDirectly
+                      ? `${UNIES_REPORT_EMAIL} 파일 첨부 자동 발송 완료 (${mailDispatchInfo.sentAtLabel ?? ""})`
+                      : `${UNIES_REPORT_EMAIL} 자동 발송 설정 확인 필요`}
                   </strong>
                   <span>
                     첨부 파일: <code>{mailDispatchInfo.excelLabel}</code>
@@ -1288,17 +1375,43 @@ export function WorkResultTab({
                   </span>
                 </div>
                 <div className="wr-mail-dispatch-actions">
-                  <a href={mailDispatchInfo.mailtoUrl} className="wr-approve-btn">
-                    <Mail size={14} /> 기본 메일 앱 열기
-                  </a>
-                  <a
-                    href={mailDispatchInfo.gmailUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="wr-portal-link-btn"
+                  {mailDispatchInfo.enableGmailApiUrl && (
+                    <a
+                      href={mailDispatchInfo.enableGmailApiUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="wr-approve-stamp-btn"
+                    >
+                      <ExternalLink size={14} /> Gmail API 1회 활성화하기
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() =>
+                      void downloadStaffWorkResultExcel(
+                        { ...sheet, managerApproved: true },
+                        leaveRows,
+                        schedule,
+                        {
+                          workResultOnly: true,
+                          customFilename: mailDispatchInfo.excelLabel
+                        }
+                      )
+                    }
                   >
-                    <ExternalLink size={14} /> Gmail 웹으로 보내기
-                  </a>
+                    <Download size={14} /> 결재본 엑셀 내려받기
+                  </button>
+                  {!mailDispatchInfo.sentDirectly && (
+                    <button
+                      type="button"
+                      className="wr-approve-btn"
+                      disabled={approvingAndMailing}
+                      onClick={() => void handleApproveAndSendWorkResult()}
+                    >
+                      <Mail size={14} /> 다시 자동 발송
+                    </button>
+                  )}
                 </div>
               </div>
             )}
