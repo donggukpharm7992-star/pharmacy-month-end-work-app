@@ -861,7 +861,14 @@ export function SchedulePortalView({
                                 : ""
                           }
                         >
-                          {day ? `${schedule.month}월 ${day.day}일` : ""}
+                          {day ? (
+                            <>
+                              <span className="portal-date-month">{schedule.month}월 </span>
+                              {day.day}일
+                            </>
+                          ) : (
+                            ""
+                          )}
                         </td>
                       ))}
                     </tr>
@@ -884,17 +891,17 @@ export function SchedulePortalView({
                               className={isOff ? "off-day-cell" : ""}
                             >
                               {value && (
-                                <div>
+                                <div className="portal-duty-names">
                                   {parts.map((part, pIdx) => {
                                     const trimmed = part.trim();
                                     const isStruck = struckSet.has(trimmed);
                                     return (
-                                      <span key={`${pIdx}-${part}`}>
-                                        {pIdx > 0 ? "/" : ""}
+                                      <span key={`${pIdx}-${part}`} className="portal-duty-part">
+                                        {pIdx > 0 && <span className="portal-duty-sep">/</span>}
                                         {isStruck ? (
-                                          <span className="duty-name-struck">{part}</span>
+                                          <span className="duty-name-struck">{trimmed}</span>
                                         ) : (
-                                          part
+                                          trimmed
                                         )}
                                       </span>
                                     );
@@ -903,7 +910,12 @@ export function SchedulePortalView({
                               )}
                               {dutyChange?.addedNames.length ? (
                                 <div className="portal-duty-changed">
-                                  {dutyChange.addedNames.join("/")}
+                                  {dutyChange.addedNames.map((n, nIdx) => (
+                                    <span key={`add-${nIdx}-${n}`} className="portal-duty-part">
+                                      {nIdx > 0 && <span className="portal-duty-sep">/</span>}
+                                      {n}
+                                    </span>
+                                  ))}
                                 </div>
                               ) : null}
                             </td>

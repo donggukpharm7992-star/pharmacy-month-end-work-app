@@ -3834,12 +3834,13 @@ button:disabled {
 
 @media (max-width: 959px) {
   .portal-shell {
-    padding: 10px 10px 84px;
+    padding: 8px 6px 84px;
+    overflow-x: hidden;
   }
 
   .portal-header {
-    padding: 12px;
-    gap: 10px;
+    padding: 10px;
+    gap: 8px;
   }
 
   .portal-brand p {
@@ -3847,11 +3848,11 @@ button:disabled {
   }
 
   .portal-brand h1 {
-    font-size: 15px;
+    font-size: 14px;
   }
 
   .portal-auth-bar {
-    padding: 10px 12px;
+    padding: 8px 10px;
   }
 
   .portal-auth-info p {
@@ -3862,13 +3863,37 @@ button:disabled {
     display: none !important;
   }
 
+  .portal-view-bar {
+    width: 100%;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .portal-view-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .portal-view-tab-btn {
+    padding: 8px 4px;
+    font-size: 12px;
+    min-height: 36px;
+    white-space: nowrap;
+    text-align: center;
+  }
+
   .portal-mobile-request-btn {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 12px;
-    min-height: 40px;
+    justify-content: center;
+    gap: 3px;
+    padding: 0 10px;
+    min-height: 36px;
+    font-size: 12px;
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .portal-mobile-history-panel,
@@ -3881,15 +3906,15 @@ button:disabled {
     align-items: center;
     gap: 6px;
     position: fixed;
-    right: 16px;
-    bottom: 18px;
+    right: 14px;
+    bottom: 16px;
     z-index: 900;
-    padding: 11px 16px;
+    padding: 10px 14px;
     border-radius: 999px;
     border: none;
     background: var(--orange-dark);
     color: #ffffff;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 800;
     box-shadow: 0 8px 24px rgba(180, 79, 0, 0.35);
   }
@@ -3898,18 +3923,96 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 
-  .portal-schedule-panel .schedule-week-table th.time-col,
-  .portal-schedule-panel .schedule-week-table td.time-col {
-    position: sticky;
-    left: 0;
-    z-index: 2;
-    background: #f8fafc;
-    box-shadow: 1px 0 0 #cbd5e1;
+  .portal-schedule-panel {
+    padding: 10px 6px;
   }
 
-  .portal-view-tab-btn {
-    padding: 8px 12px;
-    font-size: 13px;
+  .portal-schedule-head h2 {
+    font-size: 15px;
+  }
+
+  .portal-week-chips {
+    gap: 4px;
+  }
+
+  .portal-week-chip {
+    padding: 4px 9px;
+    font-size: 11px;
+    min-height: 28px;
+  }
+
+  /* 모바일에서 8열(근무시간 + 월~일) 전체가 한 화면 폭 안에 딱 맞게 표시 */
+  .portal-schedule-panel .schedule-weeks {
+    padding: 6px 0 0;
+    gap: 10px;
+  }
+
+  .portal-schedule-panel .wide-table {
+    padding: 0;
+    overflow-x: hidden;
+  }
+
+  .portal-schedule-panel .schedule-week-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed !important;
+  }
+
+  .portal-schedule-panel .wide-table th,
+  .portal-schedule-panel .wide-table td {
+    min-width: 0 !important;
+    padding: 3px 1px;
+    font-size: 9.5px;
+    line-height: 1.2;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  .portal-schedule-panel .wide-table .time-col {
+    width: 50px !important;
+    min-width: 0 !important;
+    padding: 3px 2px;
+    font-size: 8.5px;
+    line-height: 1.15;
+    text-align: center;
+  }
+
+  .portal-date-month {
+    display: none;
+  }
+
+  .portal-duty-part {
+    display: block;
+    line-height: 1.22;
+  }
+
+  .portal-duty-sep {
+    display: none;
+  }
+
+  .portal-duty-changed {
+    font-size: 9.5px;
+    line-height: 1.2;
+    margin-top: 2px;
+  }
+
+  .portal-leave-cell {
+    padding: 2px 1px !important;
+  }
+
+  .portal-leave-chip {
+    display: block;
+    margin: 1px 0;
+    padding: 1px 2px;
+    font-size: 8.5px;
+    line-height: 1.15;
+    white-space: normal;
+    word-break: keep-all;
+  }
+
+  .portal-event-row td {
+    font-size: 8px;
+    line-height: 1.15;
   }
 
   .portal-self-stat-grid.night {
