@@ -96,6 +96,8 @@ export type StaffWorkResultSheet = {
   publishedSchedule?: MonthSchedule;
   publishedScheduleCellEdits?: Record<string, string>;
   publishedScheduleSubtitle?: string;
+  portalApproved?: boolean;
+  portalApprovedAt?: string;
 };
 
 export type LeaveMilestoneAlert = "month2" | "month11";

@@ -4,6 +4,7 @@ import {
   applyApprovedRequestsToMonthEdits,
   applyApprovedRequestsToSheet,
   applyApprovedStaffRequestToMonthEdits,
+  areAllStaffConfirmedForSheet,
   buildDailyPortalOverlay,
   buildMonthlyPortalUrl,
   decodeRequestTransferCode,
@@ -12,10 +13,15 @@ import {
   extractMonthScheduleCellEdits,
   filterVisibleAnnualLeaveRows,
   filterVisiblePortalRequests,
+  isOnOrAfterNextMonthThird,
   parsePortalParams,
+  pickDefaultPortalMonth,
   resolvePortalSchedule,
-  ScheduleChangeRequest
+  resolveVisiblePortalMonths,
+  ScheduleChangeRequest,
+  shouldAutoHidePortalMonth
 } from "./schedulePortal";
+import { computeRowConfirmationHash, confirmationDocId, StaffWorkConfirmation } from "./workConfirmation";
 import {
   buildStaffWorkResultSheet,
   DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES,
@@ -561,5 +567,123 @@ describe("schedulePortal helpers", () => {
         mappedMemberId: null
       })
     ).toEqual([]);
+  });
+
+  it("shows only admin-approved months and auto-hides previous month on/after the 3rd of next month once all staff confirmed", () => {
+    const octSchedule = buildMonthSchedule(2026, 10, {
+      nightStaffPositions: [["고우리"]],
+      weekendStaff: ["김서훈", "박종연"]
+    });
+    const octSheet = buildStaffWorkResultSheet({
+      schedule: octSchedule,
+      scheduleCellEdits: {},
+      nightStaffPositions: [["고우리"]],
+      weekendStaff: ["김서훈", "박종연"],
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES
+    });
+
+    const decSchedule = buildMonthSchedule(2026, 12, {
+      nightStaffPositions: [["고우리"]],
+      weekendStaff: ["김서훈", "박종연"]
+    });
+    const decSheet = buildStaffWorkResultSheet({
+      schedule: decSchedule,
+      scheduleCellEdits: {},
+      nightStaffPositions: [["고우리"]],
+      weekendStaff: ["김서훈", "박종연"],
+      profiles: DEFAULT_STAFF_ANNUAL_LEAVE_PROFILES
+    });
+
+    const makeAllConfirmed = (monthKey: string, sheet: typeof octSheet): Record<string, StaffWorkConfirmation> => {
+      const map: Record<string, StaffWorkConfirmation> = {};
+      for (const row of sheet.rows) {
+        const id = confirmationDocId(monthKey, row.member.id);
+        map[id] = {
+          id,
+          monthKey,
+          memberId: row.member.id,
+          memberName: row.member.name,
+          confirmedByEmail: `${row.member.name}@example.com`,
+          confirmedByName: row.member.name,
+          confirmedByUid: `uid-${row.member.id}`,
+          confirmedAt: "2026-11-01T10:00:00Z",
+          snapshotHash: computeRowConfirmationHash(row)
+        };
+      }
+      return map;
+    };
+
+    const allOctConfirmed = makeAllConfirmed("2026-10", octSheet);
+    const partialOctConfirmed = { ...allOctConfirmed };
+    delete partialOctConfirmed[confirmationDocId("2026-10", octSheet.rows[0].member.id)];
+
+    expect(areAllStaffConfirmedForSheet(octSheet, allOctConfirmed)).toBe(true);
+    expect(areAllStaffConfirmedForSheet(octSheet, partialOctConfirmed)).toBe(false);
+
+    // Date boundary checks including Dec -> Jan year rollover
+    expect(isOnOrAfterNextMonthThird("2026-10", new Date(2026, 10, 2, 23, 59))).toBe(false);
+    expect(isOnOrAfterNextMonthThird("2026-10", new Date(2026, 10, 3, 0, 0))).toBe(true);
+    expect(isOnOrAfterNextMonthThird("2026-12", new Date(2027, 0, 2, 18, 0))).toBe(false);
+    expect(isOnOrAfterNextMonthThird("2026-12", new Date(2027, 0, 3, 8, 0))).toBe(true);
+
+    // Before 3rd of next month: stays visible even when all confirmed
+    expect(
+      shouldAutoHidePortalMonth({
+        monthKey: "2026-10",
+        sheet: octSheet,
+        confirmations: allOctConfirmed,
+        now: new Date(2026, 10, 2, 12, 0)
+      })
+    ).toBe(false);
+
+    // On/after 3rd of next month, but NOT all confirmed: stays visible
+    expect(
+      shouldAutoHidePortalMonth({
+        monthKey: "2026-10",
+        sheet: octSheet,
+        confirmations: partialOctConfirmed,
+        now: new Date(2026, 10, 3, 9, 0)
+      })
+    ).toBe(false);
+
+    // On/after 3rd of next month AND all confirmed: auto-hidden
+    expect(
+      shouldAutoHidePortalMonth({
+        monthKey: "2026-10",
+        sheet: octSheet,
+        confirmations: allOctConfirmed,
+        now: new Date(2026, 10, 3, 9, 0)
+      })
+    ).toBe(true);
+
+    // Year rollover: 2026-12 all confirmed -> hidden on 2027-01-03
+    const allDecConfirmed = makeAllConfirmed("2026-12", decSheet);
+    expect(
+      shouldAutoHidePortalMonth({
+        monthKey: "2026-12",
+        sheet: decSheet,
+        confirmations: allDecConfirmed,
+        now: new Date(2027, 0, 3, 9, 0)
+      })
+    ).toBe(true);
+
+    // Visible portal months filtering & default picking
+    const visibleOnNov2 = resolveVisiblePortalMonths({
+      approvedMonthKeys: ["2026-11", "2026-10"],
+      sheetsByMonth: { "2026-10": octSheet },
+      confirmations: allOctConfirmed,
+      now: new Date(2026, 10, 2, 12, 0)
+    });
+    expect(visibleOnNov2).toEqual(["2026-10", "2026-11"]);
+
+    const visibleOnNov3 = resolveVisiblePortalMonths({
+      approvedMonthKeys: ["2026-11", "2026-10"],
+      sheetsByMonth: { "2026-10": octSheet },
+      confirmations: allOctConfirmed,
+      now: new Date(2026, 10, 3, 9, 0)
+    });
+    expect(visibleOnNov3).toEqual(["2026-11"]);
+    expect(pickDefaultPortalMonth(visibleOnNov3, "2026-10", new Date(2026, 10, 3))).toBe("2026-11");
+    expect(pickDefaultPortalMonth([], "2026-10", new Date(2026, 10, 3))).toBeNull();
   });
 });

@@ -1,6 +1,11 @@
 import { getHolidayName, toDateKey } from "./calendar";
 import { MonthSchedule, ScheduleDay } from "./schedule";
 import {
+  confirmationDocId,
+  resolveRowConfirmationStatus,
+  StaffWorkConfirmation
+} from "./workConfirmation";
+import {
   AttendanceCode,
   calculateNightSettlement,
   DailyHeadcount,
@@ -917,6 +922,101 @@ export function filterVisibleAnnualLeaveRows(options: {
   const targetId = mappedMemberId?.trim() ?? "";
   if (!targetId) return [];
   return leaveRows.filter((row) => row.member.id === targetId);
+}
+
+/**
+ * 해당 월 근무 결과표의 모든 직원이 최신 데이터 기준으로 본인 확인을 완료했는지 판정합니다.
+ */
+export function areAllStaffConfirmedForSheet(
+  sheet: StaffWorkResultSheet | null | undefined,
+  confirmations: Record<string, StaffWorkConfirmation>
+): boolean {
+  if (!sheet || sheet.rows.length === 0) return false;
+  const monthKey = workResultMonthKey(sheet.year, sheet.month);
+  return sheet.rows.every((row) => {
+    const conf = confirmations[confirmationDocId(monthKey, row.member.id)];
+    return resolveRowConfirmationStatus(row, conf).state === "confirmed";
+  });
+}
+
+/**
+ * 기준 시점(now)이 해당 월(monthKey)의 다음달 3일(00:00) 이상인지 여부를 반환합니다.
+ * 예: monthKey="2026-10" -> 2026-11-03부터 true / monthKey="2026-12" -> 2027-01-03부터 true
+ */
+export function isOnOrAfterNextMonthThird(
+  monthKey: string,
+  now: Date = new Date()
+): boolean {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) return false;
+  const [year, month] = monthKey.split("-").map(Number);
+  // JS Date month is 0-indexed, so (year, month, 3) is the 3rd of the following month
+  const cutoff = new Date(year, month, 3);
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return todayStart.getTime() >= cutoff.getTime();
+}
+
+/**
+ * 전월 근무표/근무결과표 자동 숨김 조건:
+ * 1) 근무 결과표의 모든 직원 확인이 완료되고
+ * 2) 다음달 3일 이상이 되면 자동으로 포털에서 숨김 처리
+ */
+export function shouldAutoHidePortalMonth(options: {
+  monthKey: string;
+  sheet: StaffWorkResultSheet | null | undefined;
+  confirmations: Record<string, StaffWorkConfirmation>;
+  now?: Date;
+}): boolean {
+  const { monthKey, sheet, confirmations, now = new Date() } = options;
+  return (
+    isOnOrAfterNextMonthThird(monthKey, now) &&
+    areAllStaffConfirmedForSheet(sheet, confirmations)
+  );
+}
+
+/**
+ * 포털 상단 '연동 월'에서 선택·표시 가능한 월 목록을 반환합니다.
+ * - 관리자가 연동 승인한 월만 포함
+ * - 모든 직원 확인 완료 + 다음달 3일 도래 시 자동 제외
+ */
+export function resolveVisiblePortalMonths(options: {
+  approvedMonthKeys: string[];
+  sheetsByMonth: Record<string, StaffWorkResultSheet | undefined>;
+  confirmations: Record<string, StaffWorkConfirmation>;
+  now?: Date;
+}): string[] {
+  const { approvedMonthKeys, sheetsByMonth, confirmations, now = new Date() } = options;
+  const uniqueSorted = Array.from(
+    new Set(approvedMonthKeys.filter((k) => /^\d{4}-(0[1-9]|1[0-2])$/.test(k)))
+  ).sort((a, b) => a.localeCompare(b));
+
+  return uniqueSorted.filter(
+    (monthKey) =>
+      !shouldAutoHidePortalMonth({
+        monthKey,
+        sheet: sheetsByMonth[monthKey],
+        confirmations,
+        now
+      })
+  );
+}
+
+/**
+ * 포털에서 기본으로 선택할 월을 결정합니다.
+ */
+export function pickDefaultPortalMonth(
+  visibleMonthKeys: string[],
+  preferredMonthKey?: string,
+  now: Date = new Date()
+): string | null {
+  if (visibleMonthKeys.length === 0) return null;
+  if (preferredMonthKey && visibleMonthKeys.includes(preferredMonthKey)) {
+    return preferredMonthKey;
+  }
+  const todayMonthKey = workResultMonthKey(now.getFullYear(), now.getMonth() + 1);
+  if (visibleMonthKeys.includes(todayMonthKey)) {
+    return todayMonthKey;
+  }
+  return visibleMonthKeys[visibleMonthKeys.length - 1];
 }
 
 export function encodeRequestTransferCode(request: ScheduleChangeRequest): string {

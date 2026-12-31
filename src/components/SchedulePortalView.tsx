@@ -62,6 +62,8 @@ type SchedulePortalViewProps = {
   onApproveSwapRequest: (request: ScheduleChangeRequest, approverName: string) => void;
   onRejectSwapRequest: (requestId: string) => void;
   onMoveMonth: (direction: -1 | 1) => void;
+  visibleMonthKeys: string[];
+  monthsLoading?: boolean;
   onReturnAdmin?: () => void;
   firebaseReady: boolean;
   authUser: AuthUserSummary | null;
@@ -92,6 +94,8 @@ export function SchedulePortalView({
   onApproveSwapRequest,
   onRejectSwapRequest,
   onMoveMonth,
+  visibleMonthKeys,
+  monthsLoading = false,
   onReturnAdmin,
   firebaseReady,
   authUser,
@@ -105,6 +109,13 @@ export function SchedulePortalView({
   onConfirmRow
 }: SchedulePortalViewProps) {
   const monthKey = workResultMonthKey(schedule.year, schedule.month);
+  const currentMonthIdx = visibleMonthKeys.indexOf(monthKey);
+  const canMovePrev = currentMonthIdx > 0;
+  const canMoveNext =
+    currentMonthIdx >= 0 && currentMonthIdx < visibleMonthKeys.length - 1;
+  const hasApprovedMonth =
+    (!firebaseReady || (Boolean(authUser) && !monthsLoading)) &&
+    currentMonthIdx >= 0;
   const weeks = useMemo(() => buildScheduleWeeks(schedule, false), [schedule]);
   const defaultDate = `${monthKey}-01`;
 
@@ -636,7 +647,9 @@ export function SchedulePortalView({
           <CalendarDays size={22} />
           <div>
             <h1>
-              {schedule.year}년 {String(schedule.month).padStart(2, "0")}월 약제팀 근무표 · 변경/휴가/당직 신청
+              {hasApprovedMonth
+                ? `${schedule.year}년 ${String(schedule.month).padStart(2, "0")}월 약제팀 근무표 · 변경/휴가/당직 신청`
+                : "약제팀 근무표 · 변경/휴가/당직 신청"}
             </h1>
             <p>
               직원·약사가 근무표를 확인하고 휴가·당직·신입 교육 변경을 입력하면 관리자 승인 즉시 근무
@@ -646,16 +659,32 @@ export function SchedulePortalView({
         </div>
         <div className="portal-header-actions">
           <div className="month-control">
-            <button type="button" onClick={() => onMoveMonth(-1)} aria-label="이전 달">
+            <button
+              type="button"
+              onClick={() => onMoveMonth(-1)}
+              disabled={!canMovePrev}
+              aria-label="이전 연동 월"
+            >
               <ChevronLeft size={16} />
             </button>
             <div>
               <span>연동 월</span>
               <strong>
-                {schedule.year}년 {String(schedule.month).padStart(2, "0")}월
+                {hasApprovedMonth
+                  ? `${schedule.year}년 ${String(schedule.month).padStart(2, "0")}월`
+                  : firebaseReady && !authUser
+                    ? "로그인 필요"
+                    : monthsLoading
+                      ? "불러오는 중"
+                      : "승인 대기"}
               </strong>
             </div>
-            <button type="button" onClick={() => onMoveMonth(1)} aria-label="다음 달">
+            <button
+              type="button"
+              onClick={() => onMoveMonth(1)}
+              disabled={!canMoveNext}
+              aria-label="다음 연동 월"
+            >
               <ChevronRight size={16} />
             </button>
           </div>
@@ -774,6 +803,27 @@ export function SchedulePortalView({
         )}
       </section>
 
+      {!hasApprovedMonth ? (
+        <section className="panel portal-work-result-panel">
+          <div className="section-title">
+            <h2>
+              {firebaseReady && !authUser
+                ? "Google 로그인 후 연동된 근무표를 확인할 수 있습니다"
+                : monthsLoading
+                  ? "연동 승인된 월 정보를 불러오는 중입니다..."
+                  : "현재 연동 승인된 월이 없습니다"}
+            </h2>
+            <p>
+              {firebaseReady && !authUser
+                ? "상단의 'Google로 로그인' 버튼을 눌러 로그인하면 관리자가 연동 승인한 월의 근무표와 근무결과표가 표시됩니다."
+                : monthsLoading
+                  ? "잠시만 기다려 주세요."
+                  : "관리자가 근무결과표 화면에서 연동할 월을 승인하면 해당 월의 근무표·근무결과표·신청 화면이 표시됩니다. (직원 확인이 모두 완료된 전월은 다음달 3일부터 자동으로 숨겨집니다.)"}
+            </p>
+          </div>
+        </section>
+      ) : (
+      <>
       {pendingSwapRequestsForMe.length > 0 && (
         <section className="panel portal-swap-inbox" role="region" aria-label="나에게 온 당직 변경 승인 요청">
           <div className="portal-swap-inbox-head">
@@ -1460,6 +1510,8 @@ export function SchedulePortalView({
             {requestFormContent}
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

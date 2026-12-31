@@ -9,7 +9,7 @@ import {
   Save,
   Users
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import appIcon from "./assets/app-icon.png";
 import palette from "./assets/palette.png";
 import { buildMonthDays, CalendarEvent, dateKeyToDate, getHolidayName, isWeekend, toDateKey } from "./domain/calendar";
@@ -95,8 +95,11 @@ import {
   DailyPortalOverlay,
   extractMonthScheduleCellEdits,
   parsePortalParams,
+  pickDefaultPortalMonth,
   resolvePortalSchedule,
-  ScheduleChangeRequest
+  resolveVisiblePortalMonths,
+  ScheduleChangeRequest,
+  shouldAutoHidePortalMonth
 } from "./domain/schedulePortal";
 import {
   normalizeEmail,
@@ -115,7 +118,7 @@ import {
   subscribeConfirmations,
   subscribeEmailMappings,
   subscribePortalRequests,
-  subscribePublishedWorkResultMonth,
+  subscribePublishedWorkResultMonths,
   writeConfirmationToCloud,
   writeEmailMappingToCloud,
   writePortalRequestToCloud
@@ -130,6 +133,11 @@ import {
   WorkResultByMonth,
   workResultMonthKey
 } from "./domain/workResult";
+import {
+  findNewlyArrivedPendingRequests,
+  notifyNewApprovalRequests,
+  syncTaskbarApprovalBadge
+} from "./taskbarBadge";
 
 type MainTab = "schedule" | "workResult" | "assignment" | "documents" | "checklists";
 type PrintOrientation = "portrait" | "landscape";
@@ -429,12 +437,16 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   const [pharmacistFinalizedByMonth, setPharmacistFinalizedByMonth] = useLocalStorageState<
     Record<string, boolean>
   >("pharmacy-app-pharmacist-result-finalized", {});
+  const [localPortalApprovedMonths, setLocalPortalApprovedMonths] = useLocalStorageState<
+    Record<string, boolean>
+  >("pharmacy-app-portal-approved-months", {});
   const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
   const [adminEmails, setAdminEmails] = useState<string[]>([]);
   const [authLoading, setAuthLoading] = useState(() => isFirebaseConfigured());
-  const [publishedPortalSheet, setPublishedPortalSheet] = useState<ReturnType<
-    typeof buildStaffWorkResultSheet
-  > | null>(null);
+  const [publishedWorkResultMonths, setPublishedWorkResultMonths] = useState<
+    Record<string, ReturnType<typeof buildStaffWorkResultSheet>>
+  >({});
+  const [publishedMonthsLoaded, setPublishedMonthsLoaded] = useState(false);
   const firebaseReady = isFirebaseConfigured();
 
   useEffect(() => {
@@ -514,6 +526,45 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   const isAdminUser = Boolean(
     authUser && adminEmails.includes(normalizeEmail(authUser.email))
   );
+
+  const pendingPortalRequests = useMemo(
+    () => portalRequests.filter((req) => req.status === "pending"),
+    [portalRequests]
+  );
+  const pendingApprovalCount = pendingPortalRequests.length;
+  const knownPendingRequestIdsRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (isPortalActive) {
+      knownPendingRequestIdsRef.current = null;
+      void syncTaskbarApprovalBadge(0);
+      return;
+    }
+
+    void syncTaskbarApprovalBadge(pendingApprovalCount);
+
+    const currentIds = new Set(pendingPortalRequests.map((req) => req.id));
+    if (knownPendingRequestIdsRef.current === null) {
+      knownPendingRequestIdsRef.current = currentIds;
+      return;
+    }
+
+    const newlyArrived = findNewlyArrivedPendingRequests(
+      knownPendingRequestIdsRef.current,
+      pendingPortalRequests
+    );
+    knownPendingRequestIdsRef.current = currentIds;
+
+    if (newlyArrived.length > 0) {
+      notifyNewApprovalRequests(newlyArrived, () => setActiveTab("workResult"));
+    }
+  }, [isPortalActive, pendingApprovalCount, pendingPortalRequests]);
+
+  useEffect(() => {
+    return () => {
+      void syncTaskbarApprovalBadge(0);
+    };
+  }, []);
 
   useEffect(() => {
     if (appStorage.getItem(nightPharmacistAugustRuleMigrationKey) === "applied") return;
@@ -1037,6 +1088,8 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
     [mergedStaffLeaveProfiles, staffWorkResultSheet, workResultByMonth]
   );
 
+  const publishedPortalSheet = publishedWorkResultMonths[currentWorkResultMonthKey] ?? null;
+
   const portalScheduleState = useMemo(
     () =>
       resolvePortalSchedule({
@@ -1061,6 +1114,67 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
         : staffWorkResultSheet,
     [portalRequests, portalScheduleState, publishedPortalSheet, staffWorkResultSheet]
   );
+
+  const approvedPortalMonthKeys = useMemo(() => {
+    if (firebaseReady) {
+      return Object.entries(publishedWorkResultMonths)
+        .filter(([, sheet]) => sheet.portalApproved === true)
+        .map(([key]) => key);
+    }
+    return Object.entries(localPortalApprovedMonths)
+      .filter(([, approved]) => approved === true)
+      .map(([key]) => key);
+  }, [firebaseReady, localPortalApprovedMonths, publishedWorkResultMonths]);
+
+  const effectivePortalSheetsByMonth = useMemo(() => {
+    const map: Record<string, ReturnType<typeof buildStaffWorkResultSheet> | undefined> = {};
+    for (const [mKey, sheet] of Object.entries(publishedWorkResultMonths)) {
+      if (mKey === currentWorkResultMonthKey) {
+        map[mKey] = portalWorkResultSheet;
+      } else if (sheet.publishedSchedule) {
+        map[mKey] = applyApprovedRequestsToSheet(
+          sheet,
+          portalRequests,
+          sheet.publishedSchedule,
+          sheet.publishedScheduleCellEdits
+        );
+      } else {
+        map[mKey] = sheet;
+      }
+    }
+    if (!map[currentWorkResultMonthKey]) {
+      map[currentWorkResultMonthKey] = staffWorkResultSheet;
+    }
+    return map;
+  }, [
+    currentWorkResultMonthKey,
+    portalRequests,
+    portalWorkResultSheet,
+    publishedWorkResultMonths,
+    staffWorkResultSheet
+  ]);
+
+  const visiblePortalMonths = useMemo(
+    () =>
+      resolveVisiblePortalMonths({
+        approvedMonthKeys: approvedPortalMonthKeys,
+        sheetsByMonth: effectivePortalSheetsByMonth,
+        confirmations: workConfirmations
+      }),
+    [approvedPortalMonthKeys, effectivePortalSheetsByMonth, workConfirmations]
+  );
+
+  const isCurrentMonthPortalApproved = firebaseReady
+    ? Boolean(publishedWorkResultMonths[currentWorkResultMonthKey]?.portalApproved)
+    : Boolean(localPortalApprovedMonths[currentWorkResultMonthKey]);
+
+  const isCurrentMonthPortalAutoHidden =
+    isCurrentMonthPortalApproved &&
+    shouldAutoHidePortalMonth({
+      monthKey: currentWorkResultMonthKey,
+      sheet: effectivePortalSheetsByMonth[currentWorkResultMonthKey] ?? staffWorkResultSheet,
+      confirmations: workConfirmations
+    });
   const portalAnnualLeaveRows = useMemo(
     () =>
       buildAnnualLeaveRows({
@@ -1106,15 +1220,36 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
   }
 
   useEffect(() => {
-    if (!firebaseReady || !authUser || !isPortalActive) {
-      setPublishedPortalSheet(null);
+    if (!firebaseReady || !authUser) {
+      setPublishedWorkResultMonths({});
+      setPublishedMonthsLoaded(false);
       return;
     }
-    return subscribePublishedWorkResultMonth(
-      currentWorkResultMonthKey,
-      setPublishedPortalSheet
-    );
-  }, [authUser, currentWorkResultMonthKey, firebaseReady, isPortalActive]);
+    return subscribePublishedWorkResultMonths((next) => {
+      setPublishedWorkResultMonths(next);
+      setPublishedMonthsLoaded(true);
+    });
+  }, [authUser, firebaseReady]);
+
+  useEffect(() => {
+    if (!isPortalActive) return;
+    if (firebaseReady && (!authUser || !publishedMonthsLoaded)) return;
+    if (visiblePortalMonths.length === 0) return;
+    if (!visiblePortalMonths.includes(currentWorkResultMonthKey)) {
+      const fallback = pickDefaultPortalMonth(visiblePortalMonths);
+      if (fallback) {
+        const [y, m] = fallback.split("-").map(Number);
+        setSelectedDate(new Date(y, m - 1, 1));
+      }
+    }
+  }, [
+    authUser,
+    currentWorkResultMonthKey,
+    firebaseReady,
+    isPortalActive,
+    publishedMonthsLoaded,
+    visiblePortalMonths
+  ]);
 
   const [appliedPortalRequestIds, setAppliedPortalRequestIds] = useLocalStorageState<
     Record<string, boolean>
@@ -1260,6 +1395,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
 
   async function handlePublishMonthToCloud() {
     if (!firebaseReady || !authUser) return;
+    const existingCloud = publishedWorkResultMonths[currentWorkResultMonthKey];
     await publishWorkResultMonthToCloud(
       currentWorkResultMonthKey,
       {
@@ -1269,7 +1405,32 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
           scheduleCellEdits,
           currentWorkResultMonthKey
         ),
-        publishedScheduleSubtitle: scheduleSubtitle
+        publishedScheduleSubtitle: scheduleSubtitle,
+        portalApproved: existingCloud?.portalApproved,
+        portalApprovedAt: existingCloud?.portalApprovedAt
+      },
+      authUser.email
+    );
+  }
+
+  async function handleTogglePortalMonthApproval(nextApproved: boolean) {
+    setLocalPortalApprovedMonths((current) => ({
+      ...current,
+      [currentWorkResultMonthKey]: nextApproved
+    }));
+    if (!firebaseReady || !authUser) return;
+    await publishWorkResultMonthToCloud(
+      currentWorkResultMonthKey,
+      {
+        ...staffWorkResultSheet,
+        publishedSchedule: schedule,
+        publishedScheduleCellEdits: extractMonthScheduleCellEdits(
+          scheduleCellEdits,
+          currentWorkResultMonthKey
+        ),
+        publishedScheduleSubtitle: scheduleSubtitle,
+        portalApproved: nextApproved,
+        portalApprovedAt: nextApproved ? new Date().toISOString() : undefined
       },
       authUser.email
     );
@@ -1329,6 +1490,7 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
           prevCarryoverByMemberId,
           profiles: mergedStaffLeaveProfiles
         });
+        const existingCloud = publishedWorkResultMonths[currentWorkResultMonthKey];
         void publishWorkResultMonthToCloud(
           currentWorkResultMonthKey,
           {
@@ -1338,7 +1500,9 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
               scheduleCellEdits,
               currentWorkResultMonthKey
             ),
-            publishedScheduleSubtitle: scheduleSubtitle
+            publishedScheduleSubtitle: scheduleSubtitle,
+            portalApproved: existingCloud?.portalApproved,
+            portalApprovedAt: existingCloud?.portalApprovedAt
           },
           authUser.email
         );
@@ -1361,6 +1525,21 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
 
   function moveMonth(direction: -1 | 1) {
     setSelectedDate(new Date(year, month - 1 + direction, 1));
+  }
+
+  function movePortalMonth(direction: -1 | 1) {
+    if (visiblePortalMonths.length === 0) return;
+    const currentIdx = visiblePortalMonths.indexOf(currentWorkResultMonthKey);
+    const nextIdx =
+      currentIdx === -1
+        ? direction > 0
+          ? 0
+          : visiblePortalMonths.length - 1
+        : currentIdx + direction;
+    const targetKey = visiblePortalMonths[nextIdx];
+    if (!targetKey) return;
+    const [y, m] = targetKey.split("-").map(Number);
+    setSelectedDate(new Date(y, m - 1, 1));
   }
 
   function printCurrent(orientation: PrintOrientation = printOrientation) {
@@ -1419,7 +1598,9 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
           handleApprovePortalRequest(req, approverName)
         }
         onRejectSwapRequest={handleRejectPortalRequest}
-        onMoveMonth={moveMonth}
+        onMoveMonth={movePortalMonth}
+        visibleMonthKeys={visiblePortalMonths}
+        monthsLoading={firebaseReady && Boolean(authUser) && !publishedMonthsLoaded}
         onReturnAdmin={
           lockedPortal
             ? undefined
@@ -1458,7 +1639,13 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
         </div>
         <nav className="nav-tabs">
           <TabButton active={activeTab === "schedule"} onClick={() => setActiveTab("schedule")} icon={<CalendarDays />} label="근무표" />
-          <TabButton active={activeTab === "workResult"} onClick={() => setActiveTab("workResult")} icon={<ClipboardList />} label="근무결과표" />
+          <TabButton
+            active={activeTab === "workResult"}
+            onClick={() => setActiveTab("workResult")}
+            icon={<ClipboardList />}
+            label="근무결과표"
+            badge={pendingApprovalCount}
+          />
           <TabButton active={activeTab === "assignment"} onClick={() => setActiveTab("assignment")} icon={<Users />} label="업무 분장" />
           <TabButton active={activeTab === "documents"} onClick={() => setActiveTab("documents")} icon={<FileText />} label="월말 결재 서류" />
           <TabButton active={activeTab === "checklists"} onClick={() => setActiveTab("checklists")} icon={<CheckSquare />} label="체크리스트" />
@@ -1562,6 +1749,9 @@ export default function App({ lockedPortal = false }: { lockedPortal?: boolean }
             emailMappings={staffEmailMappings}
             onUpdateEmailMapping={handleAdminUpdateEmailMapping}
             onPublishMonthToCloud={handlePublishMonthToCloud}
+            isPortalMonthApproved={isCurrentMonthPortalApproved}
+            isPortalMonthAutoHidden={isCurrentMonthPortalAutoHidden}
+            onTogglePortalMonthApproval={handleTogglePortalMonthApproval}
           />
         )}
 
@@ -1648,17 +1838,24 @@ function TabButton({
   active,
   icon,
   label,
+  badge = 0,
   onClick
 }: {
   active: boolean;
   icon: React.ReactNode;
   label: string;
+  badge?: number;
   onClick: () => void;
 }) {
   return (
     <button type="button" className={active ? "active" : ""} onClick={onClick}>
       {icon}
       <span>{label}</span>
+      {badge > 0 && (
+        <span className="nav-tab-badge" aria-label={`승인 대기 ${badge}건`}>
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
     </button>
   );
 }

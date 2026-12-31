@@ -363,3 +363,37 @@ export function subscribePublishedWorkResultMonth(
     }
   );
 }
+
+export function subscribePublishedWorkResultMonths(
+  callback: (sheetsByMonth: Record<string, StaffWorkResultSheet>) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb) {
+    callback({});
+    return () => {};
+  }
+  return onSnapshot(
+    collection(fb.db, "workResultMonths"),
+    (snap) => {
+      const next: Record<string, StaffWorkResultSheet> = {};
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as {
+          monthKey?: string;
+          sheet?: StaffWorkResultSheet;
+          updatedAt?: string;
+        };
+        const key = data?.monthKey ?? docSnap.id;
+        if (key && data?.sheet) {
+          next[key] = {
+            ...data.sheet,
+            publishedAt: data.updatedAt ?? data.sheet.publishedAt
+          };
+        }
+      });
+      callback(next);
+    },
+    () => {
+      callback({});
+    }
+  );
+}

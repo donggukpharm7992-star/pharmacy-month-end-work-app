@@ -1,12 +1,12 @@
 import {
   BellRing,
+  CalendarCheck,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
   CloudUpload,
-  Copy,
   Download,
   Edit3,
   ExternalLink,
@@ -18,7 +18,8 @@ import {
   RotateCcw,
   X
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { buildMilestoneAlertKey, usePersistentAlertPopup } from "../alertPolicy";
 import { MonthSchedule } from "../domain/schedule";
 import {
   buildMonthlyPortalUrl,
@@ -92,6 +93,9 @@ type WorkResultTabProps = {
     email: string
   ) => Promise<void>;
   onPublishMonthToCloud: () => Promise<void>;
+  isPortalMonthApproved: boolean;
+  isPortalMonthAutoHidden: boolean;
+  onTogglePortalMonthApproval: (nextApproved: boolean) => Promise<void>;
 };
 
 function attendanceCellClass(code: AttendanceCode, isHolidayOrSun: boolean, isSat: boolean): string {
@@ -135,35 +139,40 @@ export function WorkResultTab({
   confirmations,
   emailMappings,
   onUpdateEmailMapping,
-  onPublishMonthToCloud
+  onPublishMonthToCloud,
+  isPortalMonthApproved,
+  isPortalMonthAutoHidden,
+  onTogglePortalMonthApproval
 }: WorkResultTabProps) {
   const [subTab, setSubTab] = useState<WorkResultSubTab>("staff");
   const [savingFolder, setSavingFolder] = useState(false);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [publishingCloud, setPublishingCloud] = useState(false);
+  const [togglingApproval, setTogglingApproval] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [connectedFolderName, setConnectedFolderName] = useState("");
-  const [milestoneModalOpen, setMilestoneModalOpen] = useState(false);
-  const [dismissedMilestoneMonth, setDismissedMilestoneMonth] = useState("");
   const [staffApprovalOpen, setStaffApprovalOpen] = useState(true);
   const [staffProcessedOpen, setStaffProcessedOpen] = useState(false);
   const [pharmacistApprovalOpen, setPharmacistApprovalOpen] = useState(true);
   const [pharmacistProcessedOpen, setPharmacistProcessedOpen] = useState(false);
 
   const currentMonthKey = `${sheet.year}-${String(sheet.month).padStart(2, "0")}`;
-  const milestoneRows = leaveRows.filter((r) => Boolean(r.milestoneAlert));
+  const milestoneRows = useMemo(
+    () => leaveRows.filter((r) => Boolean(r.milestoneAlert)),
+    [leaveRows]
+  );
   const month2Rows = milestoneRows.filter((r) => r.milestoneAlert === "month2");
   const month11Rows = milestoneRows.filter((r) => r.milestoneAlert === "month11");
-
-  useEffect(() => {
-    if (
-      subTab === "staff" &&
-      milestoneRows.length > 0 &&
-      dismissedMilestoneMonth !== currentMonthKey
-    ) {
-      setMilestoneModalOpen(true);
-    }
-  }, [currentMonthKey, dismissedMilestoneMonth, milestoneRows.length, subTab]);
+  const milestoneAlertKey = useMemo(
+    () => buildMilestoneAlertKey(currentMonthKey, milestoneRows),
+    [currentMonthKey, milestoneRows]
+  );
+  const {
+    isOpen: milestoneModalOpen,
+    closeTemporarily: closeMilestoneTemporarily,
+    confirmPermanently: confirmMilestonePermanently,
+    openManually: openMilestoneManually
+  } = usePersistentAlertPopup(milestoneAlertKey, subTab === "staff" && milestoneRows.length > 0);
   const confirmStats = sheet.rows.reduce(
     (acc, row) => {
       const st = resolveRowConfirmationStatus(
@@ -197,17 +206,6 @@ export function WorkResultTab({
   const pharmacistPendingRequests = pharmacistMonthRequests.filter((r) => r.status === "pending");
   const pharmacistProcessedRequests = pharmacistMonthRequests.filter((r) => r.status !== "pending");
   const pharmacistPendingCount = pharmacistPendingRequests.length;
-
-  async function handleCopyPortalLink() {
-    try {
-      await navigator.clipboard.writeText(portalUrl);
-      setStatusMessage(
-        `직원 전용 신청 링크(${portalUrl})를 복사했습니다. 매월 같은 링크로 공유할 수 있습니다.`
-      );
-    } catch {
-      window.prompt("아래 직원 전용 신청 링크를 복사해 공유하세요.", portalUrl);
-    }
-  }
 
   function handleImportTransferCode() {
     const raw = window.prompt(
@@ -410,8 +408,8 @@ export function WorkResultTab({
             </strong>
           </div>
           <p>
-            매월 바뀌지 않는 전용 링크(<code>/p/</code>)입니다. 모바일 홈 화면에 설치해도 관리자
-            화면 없이 직원 전용 신청 화면만 열립니다.
+            매월 바뀌지 않는 전용 링크(<code>/p/</code>)입니다. 관리자가 연동 승인한 월만 신청 화면에
+            표시되며, 직원 확인이 모두 완료된 전월은 다음달 3일부터 자동으로 숨겨집니다.
           </p>
         </div>
         <div className="wr-portal-bar-actions">
@@ -419,6 +417,41 @@ export function WorkResultTab({
             직원 확인 {confirmStats.confirmed}/{sheet.rows.length}명
             {confirmStats.reconfirm > 0 ? ` · 재확인 ${confirmStats.reconfirm}명` : ""}
           </span>
+          {isPortalMonthAutoHidden && (
+            <span className="wr-confirm-summary-pill">
+              전월 자동 숨김됨
+            </span>
+          )}
+          {(!firebaseReady || authUser) && (
+            <button
+              type="button"
+              className={isPortalMonthApproved ? "wr-approve-btn" : "wr-primary-btn"}
+              disabled={isViewerMode || togglingApproval}
+              onClick={async () => {
+                const nextApproved = !isPortalMonthApproved;
+                setTogglingApproval(true);
+                try {
+                  await onTogglePortalMonthApproval(nextApproved);
+                  setStatusMessage(
+                    nextApproved
+                      ? `${sheet.year}년 ${sheet.month}월을 휴가·당직 신청 링크 연동 월로 승인했습니다.`
+                      : `${sheet.year}년 ${sheet.month}월의 휴가·당직 신청 링크 연동을 해제했습니다.`
+                  );
+                } catch {
+                  setStatusMessage("연동 월 승인 처리 중 오류가 발생했습니다. 관리자 계정 권한을 확인해 주세요.");
+                } finally {
+                  setTogglingApproval(false);
+                }
+              }}
+            >
+              <CalendarCheck size={15} />{" "}
+              {togglingApproval
+                ? "처리 중..."
+                : isPortalMonthApproved
+                  ? `${sheet.month}월 연동 승인됨 (해제)`
+                  : `${sheet.month}월 신청 링크 연동 승인`}
+            </button>
+          )}
           {firebaseReady &&
             (authUser ? (
               <>
@@ -469,9 +502,6 @@ export function WorkResultTab({
           >
             <ExternalLink size={15} /> 직원 전용 링크 열기
           </a>
-          <button type="button" className="quiet" onClick={handleCopyPortalLink}>
-            <Copy size={15} /> 링크 복사
-          </button>
           {!firebaseReady && (
             <button
               type="button"
@@ -709,10 +739,7 @@ export function WorkResultTab({
                   <button
                     type="button"
                     className="quiet"
-                    onClick={() => {
-                      setDismissedMilestoneMonth(currentMonthKey);
-                      setMilestoneModalOpen(false);
-                    }}
+                    onClick={closeMilestoneTemporarily}
                   >
                     <X size={15} /> 닫기
                   </button>
@@ -778,10 +805,7 @@ export function WorkResultTab({
                   <button
                     type="button"
                     className="wr-primary-btn"
-                    onClick={() => {
-                      setDismissedMilestoneMonth(currentMonthKey);
-                      setMilestoneModalOpen(false);
-                    }}
+                    onClick={confirmMilestonePermanently}
                   >
                     확인했습니다
                   </button>
@@ -1371,7 +1395,7 @@ export function WorkResultTab({
                   <button
                     type="button"
                     className="wr-milestone-trigger no-print"
-                    onClick={() => setMilestoneModalOpen(true)}
+                    onClick={openMilestoneManually}
                   >
                     <BellRing size={14} /> 입사 2·11개월 알림 ({milestoneRows.length}명)
                   </button>
@@ -1567,10 +1591,7 @@ export function WorkResultTab({
                   <button
                     type="button"
                     className="quiet"
-                    onClick={() => {
-                      setDismissedMilestoneMonth(currentMonthKey);
-                      setMilestoneModalOpen(false);
-                    }}
+                    onClick={closeMilestoneTemporarily}
                   >
                     <X size={15} /> 닫기
                   </button>
@@ -1636,10 +1657,7 @@ export function WorkResultTab({
                   <button
                     type="button"
                     className="wr-primary-btn"
-                    onClick={() => {
-                      setDismissedMilestoneMonth(currentMonthKey);
-                      setMilestoneModalOpen(false);
-                    }}
+                    onClick={confirmMilestonePermanently}
                   >
                     확인했습니다
                   </button>
