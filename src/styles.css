@@ -3542,6 +3542,33 @@ button:disabled {
   color: #8f3d00;
 }
 
+.wr-processed-accordion {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #e6c6a8;
+}
+
+.wr-processed-accordion-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: #4f5e69;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wr-processed-accordion-toggle > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* =========================================================
    포털 상단 세그먼트 전환 버튼 (근무표 | 근무결과표 | 연차 현황)
    ========================================================= */

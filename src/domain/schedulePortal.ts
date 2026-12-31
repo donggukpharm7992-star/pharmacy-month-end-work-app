@@ -2,10 +2,13 @@ import { getHolidayName, toDateKey } from "./calendar";
 import { MonthSchedule, ScheduleDay } from "./schedule";
 import {
   AttendanceCode,
+  calculateNightSettlement,
+  DailyHeadcount,
   MonthWorkResultEdits,
   StaffWorkResultSheet,
   StaffWorkRole,
   staffMemberId,
+  summarizeAttendanceCodes,
   workResultCellKey,
   workResultMonthKey
 } from "./workResult";
@@ -146,13 +149,13 @@ export function applyApprovedStaffRequestToMonthEdits(
     if (schedule) {
       const dayObj = schedule.days.find((d) => d.dateKey === request.dateKey);
       if (dayObj) {
-        const targetRow =
+        const originalNames =
           request.requestType === "night_change"
-            ? "nightStaff"
-            : dayObj.weekday === 6
-              ? "morningStaff"
-              : "lowerMorningStaff";
-        const originalNames = getOriginalNamesForRow(dayObj, targetRow, scheduleCellEdits);
+            ? getOriginalNamesForRow(dayObj, "nightStaff", scheduleCellEdits)
+            : [
+                ...getOriginalNamesForRow(dayObj, "morningStaff", scheduleCellEdits),
+                ...getOriginalNamesForRow(dayObj, "lowerMorningStaff", scheduleCellEdits)
+              ];
         if (originalNames.includes(reqName) && !originalNames.includes(swapName)) {
           requesterIsOriginal = true;
         }
@@ -170,6 +173,17 @@ export function applyApprovedStaffRequestToMonthEdits(
       nextCells[workResultCellKey(targetId, day)] =
         request.requestType === "duty_swap" ? "off" : "";
     }
+  } else if (request.requestType === "duty_assign" && schedule) {
+    // 교대 대상자 없이 단독 당직 칸(예: 일요일 1명)에 새 인원을 당직 입력한 경우 기존 배정자도 off로 정리
+    const dayObj = schedule.days.find((d) => d.dateKey === request.dateKey);
+    if (dayObj) {
+      const targetRow = dayObj.weekday === 6 ? "morningStaff" : "lowerMorningStaff";
+      const originalNames = getOriginalNamesForRow(dayObj, targetRow, scheduleCellEdits);
+      if (originalNames.length === 1 && originalNames[0] !== reqName) {
+        nextCells[workResultCellKey(staffMemberId(role, originalNames[0]), day)] = "off";
+      }
+    }
+    nextCells[workResultCellKey(requesterId, day)] = code;
   } else {
     nextCells[workResultCellKey(requesterId, day)] = code;
   }
@@ -206,6 +220,136 @@ export function applyApprovedStaffRequestToMonthEdits(
     ...current,
     cells: nextCells,
     note: nextNote
+  };
+}
+
+/**
+ * 해당 월의 승인된 직원 요청 전체를 시간순으로 MonthWorkResultEdits에 일관되게 반영
+ */
+export function applyApprovedRequestsToMonthEdits(
+  baseEdits: MonthWorkResultEdits,
+  requests: ScheduleChangeRequest[],
+  monthKey: string,
+  schedule?: MonthSchedule,
+  scheduleCellEdits?: Record<string, string>
+): MonthWorkResultEdits {
+  const approvedStaffReqs = requests
+    .filter((r) => r.monthKey === monthKey && r.group === "staff" && r.status === "approved")
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  let edits = baseEdits;
+  for (const req of approvedStaffReqs) {
+    edits = applyApprovedStaffRequestToMonthEdits(edits, req, schedule, scheduleCellEdits);
+  }
+  return edits;
+}
+
+/**
+ * 게시된(published) 결과표 스냅샷에도 최신 승인된 요청을 실시간으로 반영
+ * (직원이 본인 폰에서 당직 변경 승인하거나 자동 승인된 경우 즉시 결과표에 표시)
+ */
+export function applyApprovedRequestsToSheet(
+  sheet: StaffWorkResultSheet,
+  requests: ScheduleChangeRequest[],
+  schedule: MonthSchedule,
+  scheduleCellEdits?: Record<string, string>
+): StaffWorkResultSheet {
+  const monthKey = workResultMonthKey(sheet.year, sheet.month);
+  const approvedStaffReqs = requests
+    .filter((r) => r.monthKey === monthKey && r.group === "staff" && r.status === "approved")
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  if (approvedStaffReqs.length === 0) return sheet;
+
+  const syntheticEdits = applyApprovedRequestsToMonthEdits(
+    { cells: {}, nightOverrides: {}, note: sheet.note },
+    approvedStaffReqs,
+    monthKey,
+    schedule,
+    scheduleCellEdits
+  );
+
+  // leave_cancel로 삭제된 셀 처리용 세트
+  const cancelledKeys = new Set<string>();
+  for (const req of approvedStaffReqs) {
+    const day = Number(req.dateKey.split("-")[2]);
+    const role: StaffWorkRole =
+      req.staffRole ?? (req.requestType === "night_change" ? "N" : "D");
+    const key = workResultCellKey(staffMemberId(role, req.requesterName.trim()), day);
+    if (req.requestType === "leave_cancel") {
+      cancelledKeys.add(key);
+    } else {
+      cancelledKeys.delete(key);
+    }
+  }
+
+  const nextRows = sheet.rows.map((row) => {
+    const nextDays = row.days.map((code, dayIdx) => {
+      const day = dayIdx + 1;
+      const key = workResultCellKey(row.member.id, day);
+      if (Object.prototype.hasOwnProperty.call(syntheticEdits.cells, key)) {
+        return syntheticEdits.cells[key] as AttendanceCode;
+      }
+      if (cancelledKeys.has(key)) {
+        const dayObj = schedule.days[dayIdx];
+        const isOffDay = dayObj && (dayObj.weekday === 0 || dayObj.weekday === 6 || dayObj.holiday);
+        return row.member.role === "N" ? "" : isOffDay ? "off" : "o";
+      }
+      return code;
+    });
+
+    const summary = summarizeAttendanceCodes(row.member.role, nextDays);
+    const nightSettlement =
+      row.member.role === "N" && row.nightSettlement
+        ? calculateNightSettlement(
+            summary.night,
+            row.nightSettlement.prevCarryover,
+            row.nightSettlement.overtimeHours
+          )
+        : row.nightSettlement;
+
+    return {
+      ...row,
+      days: nextDays,
+      summary,
+      nightSettlement
+    };
+  });
+
+  const dailyHeadcounts: DailyHeadcount[] = Array.from({ length: sheet.daysCount }, (_, dayIdx) => {
+    let working = 0;
+    let off = 0;
+    let vacant = 0;
+    for (const row of nextRows) {
+      const code = row.days[dayIdx];
+      if (code === "o" || code === "HD" || code === "N" || code === "반") {
+        working += 1;
+      } else if (
+        code === "off" ||
+        code === "연" ||
+        code === "병" ||
+        code === "공" ||
+        code === "육"
+      ) {
+        off += 1;
+      } else if (row.member.role === "D") {
+        vacant += 1;
+      }
+    }
+    return {
+      day: dayIdx + 1,
+      working,
+      off,
+      vacant,
+      total: working + off + vacant
+    };
+  });
+
+  return {
+    ...sheet,
+    rows: nextRows,
+    dailyHeadcounts,
+    note: syntheticEdits.note ?? sheet.note
   };
 }
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildMonthSchedule, defaultNightStaffPositions } from "./schedule";
 import {
+  applyApprovedRequestsToMonthEdits,
+  applyApprovedRequestsToSheet,
   applyApprovedStaffRequestToMonthEdits,
   buildDailyPortalOverlay,
   buildMonthlyPortalUrl,
@@ -271,5 +273,45 @@ describe("schedulePortal helpers", () => {
     expect(overlay[normalDay.dateKey].annualNames).toContain("김서훈");
     expect(overlay["2026-12-05"].dutyChangesByRowId.morningStaff?.addedNames).toEqual(["김서훈"]);
     expect(overlay["2026-12-05"].dutyChangesByRowId.morningStaff?.struckNames).toEqual(["김동희"]);
+
+    // 6. 원래 배정자가 대신할 사람을 지정해 당직 교대 승인 시:
+    //    근무 결과표에서 원래 배정자는 off로 빠지고 대체 인원이 HD로 반영됨 (게시 스냅샷에도 즉시 반영)
+    const sundayDay = schedule.days.find(
+      (d) => d.weekday === 0 && d.lowerMorningStaff.length > 0
+    )!;
+    const originalSundayStaff = sundayDay.lowerMorningStaff[0];
+    const replacementStaff = originalSundayStaff === "김서훈" ? "송현우" : "김서훈";
+    const songToKimSwap: ScheduleChangeRequest = {
+      id: "req-song-to-kim",
+      monthKey: "2026-12",
+      group: "staff",
+      staffRole: "D",
+      requesterName: originalSundayStaff,
+      swapTargetName: replacementStaff,
+      dateKey: sundayDay.dateKey,
+      requestType: "duty_swap",
+      reason: "당직 교대",
+      status: "approved",
+      createdAt: "2026-12-01T03:00:00Z"
+    };
+
+    const replayedEdits = applyApprovedRequestsToMonthEdits(
+      { cells: {}, nightOverrides: {}, note: "" },
+      [songToKimSwap],
+      "2026-12",
+      schedule
+    );
+    expect(
+      replayedEdits.cells[workResultCellKey(staffMemberId("D", originalSundayStaff), sundayDay.day)]
+    ).toBe("off");
+    expect(
+      replayedEdits.cells[workResultCellKey(staffMemberId("D", replacementStaff), sundayDay.day)]
+    ).toBe("HD");
+
+    const updatedSheet = applyApprovedRequestsToSheet(sheet, [songToKimSwap], schedule);
+    const originalRow = updatedSheet.rows.find((r) => r.member.name === originalSundayStaff)!;
+    const replacementRow = updatedSheet.rows.find((r) => r.member.name === replacementStaff)!;
+    expect(originalRow.days[sundayDay.day - 1]).toBe("off");
+    expect(replacementRow.days[sundayDay.day - 1]).toBe("HD");
   });
 });

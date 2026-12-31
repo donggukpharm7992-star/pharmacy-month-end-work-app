@@ -82,6 +82,8 @@ import { downloadScheduleExcel, scheduleDutyRows } from "./scheduleExcel";
 import { WorkResultPrintTarget, WorkResultTab } from "./components/WorkResultTab";
 import { SchedulePortalView } from "./components/SchedulePortalView";
 import {
+  applyApprovedRequestsToMonthEdits,
+  applyApprovedRequestsToSheet,
   applyApprovedStaffRequestToMonthEdits,
   buildDailyPortalOverlay,
   DailyPortalOverlay,
@@ -1019,6 +1021,24 @@ export default function App() {
     ]
   );
 
+  const effectiveMonthWorkResultEdits = useMemo(
+    () =>
+      applyApprovedRequestsToMonthEdits(
+        currentMonthWorkResultEdits,
+        portalRequests,
+        currentWorkResultMonthKey,
+        schedule,
+        scheduleCellEdits
+      ),
+    [
+      currentMonthWorkResultEdits,
+      currentWorkResultMonthKey,
+      portalRequests,
+      schedule,
+      scheduleCellEdits
+    ]
+  );
+
   const staffWorkResultSheet = useMemo(
     () =>
       buildStaffWorkResultSheet({
@@ -1026,12 +1046,12 @@ export default function App() {
         scheduleCellEdits,
         nightStaffPositions: lists.nightStaffPositions,
         weekendStaff: lists.weekendStaff,
-        monthEdits: currentMonthWorkResultEdits,
+        monthEdits: effectiveMonthWorkResultEdits,
         prevCarryoverByMemberId,
         profiles: mergedStaffLeaveProfiles
       }),
     [
-      currentMonthWorkResultEdits,
+      effectiveMonthWorkResultEdits,
       lists.nightStaffPositions,
       lists.weekendStaff,
       mergedStaffLeaveProfiles,
@@ -1051,7 +1071,18 @@ export default function App() {
     [mergedStaffLeaveProfiles, staffWorkResultSheet, workResultByMonth]
   );
 
-  const portalWorkResultSheet = publishedPortalSheet ?? staffWorkResultSheet;
+  const portalWorkResultSheet = useMemo(
+    () =>
+      publishedPortalSheet
+        ? applyApprovedRequestsToSheet(
+            publishedPortalSheet,
+            portalRequests,
+            schedule,
+            scheduleCellEdits
+          )
+        : staffWorkResultSheet,
+    [portalRequests, publishedPortalSheet, schedule, scheduleCellEdits, staffWorkResultSheet]
+  );
   const portalAnnualLeaveRows = useMemo(
     () =>
       buildAnnualLeaveRows({
