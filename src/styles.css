@@ -3222,7 +3222,7 @@ button:disabled {
 }
 
 .portal-result-table {
-  min-width: 1120px;
+  min-width: 860px;
 }
 
 .wr-leave-table .col-email {
@@ -3798,6 +3798,89 @@ button:disabled {
 .portal-self-stat-grid strong {
   font-size: 15px;
   color: #0f172a;
+}
+
+.portal-self-stat-grid > div.highlight {
+  background: #fff3e8;
+  border-color: #e6a86c;
+}
+
+.portal-self-stat-grid > div.highlight strong {
+  color: #a64900;
+}
+
+.portal-self-night-work {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+}
+
+.portal-self-night-count,
+.portal-self-night-dates {
+  background: #ffffff;
+  border: 1px solid #d5e2ea;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 3px;
+}
+
+.portal-self-night-count {
+  min-width: 82px;
+  text-align: center;
+}
+
+.portal-self-night-count span,
+.portal-self-night-dates span {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.portal-self-night-count strong {
+  font-size: 16px;
+  color: #2c387e;
+}
+
+.portal-self-night-dates strong {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #0f172a;
+  font-weight: 600;
+  word-break: keep-all;
+}
+
+.portal-night-settlement-card {
+  margin-bottom: 14px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1.5px solid #e2a266;
+  background: #fffaf4;
+  display: grid;
+  gap: 10px;
+}
+
+.portal-night-settlement-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.portal-night-settlement-head strong {
+  font-size: 14px;
+  color: #7c3700;
+}
+
+.portal-night-settlement-rule {
+  font-size: 11px;
+  font-weight: 700;
+  color: #a64900;
+  background: #ffeedc;
+  border: 1px solid #f2c89d;
+  border-radius: 999px;
+  padding: 2px 8px;
 }
 
 .portal-sheet-backdrop {

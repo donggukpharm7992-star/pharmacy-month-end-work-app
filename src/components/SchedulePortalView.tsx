@@ -1005,67 +1005,113 @@ export function SchedulePortalView({
       </div>
       )}
 
-      {/* 근무결과표 탭: 본인 요약 카드 + 직원 근무 결과표 (나이트 정산 시간 + 본인 확인란 포함) */}
+      {/* 근무결과표 탭: 본인 요약 카드 + (나이트 직원) 나이트 정산 카드 + 나이트 정산 제외 직원 근무 결과표 */}
       {activePortalTab === "workResult" && (
       <section className="panel portal-work-result-panel">
         {myWorkResultRow && (() => {
           const myConf = confirmations[confirmationDocId(monthKey, myWorkResultRow.member.id)];
           const myStatus = resolveRowConfirmationStatus(myWorkResultRow, myConf);
           const isNight = myWorkResultRow.member.role === "N";
+          const myNightDays = isNight
+            ? schedule.days
+                .filter((_, idx) => myWorkResultRow.days[idx] === "N")
+                .map((d) => `${d.day}(${WEEKDAY_KO[d.weekday]})`)
+            : [];
           return (
-            <div className="portal-self-summary-card">
-              <div className="portal-self-summary-head">
-                <div>
-                  <span className="portal-self-summary-sub">
-                    내 {workResultSheet.month}월 근태 요약
-                  </span>
-                  <strong>
-                    {myWorkResultRow.member.name} ({ROLE_LABELS[myWorkResultRow.member.role]})
-                  </strong>
+            <>
+              <div className="portal-self-summary-card">
+                <div className="portal-self-summary-head">
+                  <div>
+                    <span className="portal-self-summary-sub">
+                      내 {workResultSheet.month}월 근태 요약
+                    </span>
+                    <strong>
+                      {myWorkResultRow.member.name} ({ROLE_LABELS[myWorkResultRow.member.role]})
+                    </strong>
+                  </div>
+                  {myStatus.state !== "confirmed" ? (
+                    <button
+                      type="button"
+                      className={
+                        myStatus.state === "needs_reconfirm"
+                          ? "wr-reconfirm-btn"
+                          : "wr-confirm-btn"
+                      }
+                      disabled={confirmBusyId === myWorkResultRow.member.id}
+                      onClick={() => void handleConfirmMyRow(myWorkResultRow)}
+                    >
+                      <CheckCircle2 size={14} />{" "}
+                      {confirmBusyId === myWorkResultRow.member.id
+                        ? "저장 중"
+                        : myStatus.state === "needs_reconfirm"
+                          ? "재확인"
+                          : "본인 확인"}
+                    </button>
+                  ) : (
+                    <span className="wr-confirm-badge confirmed">
+                      확인 완료{myStatus.confirmedAtLabel ? ` (${myStatus.confirmedAtLabel})` : ""}
+                    </span>
+                  )}
                 </div>
-                {myStatus.state !== "confirmed" ? (
-                  <button
-                    type="button"
-                    className={
-                      myStatus.state === "needs_reconfirm"
-                        ? "wr-reconfirm-btn"
-                        : "wr-confirm-btn"
-                    }
-                    disabled={confirmBusyId === myWorkResultRow.member.id}
-                    onClick={() => void handleConfirmMyRow(myWorkResultRow)}
-                  >
-                    <CheckCircle2 size={14} />{" "}
-                    {confirmBusyId === myWorkResultRow.member.id
-                      ? "저장 중"
-                      : myStatus.state === "needs_reconfirm"
-                        ? "재확인"
-                        : "본인 확인"}
-                  </button>
+                {isNight ? (
+                  <div className="portal-self-night-work">
+                    <div className="portal-self-night-count">
+                      <span>N 횟수</span>
+                      <strong>{myWorkResultRow.summary.night}회</strong>
+                    </div>
+                    <div className="portal-self-night-dates">
+                      <span>나이트 근무일</span>
+                      <strong>
+                        {myNightDays.length > 0 ? myNightDays.join(", ") : "배정 없음"}
+                      </strong>
+                    </div>
+                  </div>
                 ) : (
-                  <span className="wr-confirm-badge confirmed">
-                    확인 완료{myStatus.confirmedAtLabel ? ` (${myStatus.confirmedAtLabel})` : ""}
-                  </span>
+                  <div className="portal-self-stat-grid">
+                    <div><span>근무</span><strong>{myWorkResultRow.summary.work}</strong></div>
+                    <div><span>off</span><strong>{myWorkResultRow.summary.off}</strong></div>
+                    <div><span>연차</span><strong>{myWorkResultRow.summary.annual}</strong></div>
+                    <div><span>반차</span><strong>{myWorkResultRow.summary.half}</strong></div>
+                    <div><span>HD</span><strong>{myWorkResultRow.summary.hd}</strong></div>
+                  </div>
                 )}
               </div>
-              {isNight && myWorkResultRow.nightSettlement ? (
-                <div className="portal-self-stat-grid night">
-                  <div><span>N 횟수</span><strong>{myWorkResultRow.summary.night}</strong></div>
-                  <div><span>근무시간</span><strong>{myWorkResultRow.nightSettlement.workHours}</strong></div>
-                  <div><span>전월이월</span><strong>{myWorkResultRow.nightSettlement.prevCarryover}</strong></div>
-                  <div><span>합계</span><strong>{myWorkResultRow.nightSettlement.totalHours}</strong></div>
-                  <div><span>산정일수</span><strong>{myWorkResultRow.nightSettlement.calculatedWorkDays}</strong></div>
-                  <div><span>부족시간</span><strong>{myWorkResultRow.nightSettlement.shortageHours}</strong></div>
-                </div>
-              ) : (
-                <div className="portal-self-stat-grid">
-                  <div><span>근무</span><strong>{myWorkResultRow.summary.work}</strong></div>
-                  <div><span>off</span><strong>{myWorkResultRow.summary.off}</strong></div>
-                  <div><span>연차</span><strong>{myWorkResultRow.summary.annual}</strong></div>
-                  <div><span>반차</span><strong>{myWorkResultRow.summary.half}</strong></div>
-                  <div><span>HD</span><strong>{myWorkResultRow.summary.hd}</strong></div>
+
+              {isNight && myWorkResultRow.nightSettlement && (
+                <div className="portal-night-settlement-card">
+                  <div className="portal-night-settlement-head">
+                    <strong>{myWorkResultRow.member.name}님 나이트 정산</strong>
+                    <span className="portal-night-settlement-rule">11h / ÷8 올림</span>
+                  </div>
+                  <div className="portal-self-stat-grid night">
+                    <div>
+                      <span>근무시간</span>
+                      <strong>{myWorkResultRow.nightSettlement.workHours}h</strong>
+                    </div>
+                    <div>
+                      <span>전월이월</span>
+                      <strong>{myWorkResultRow.nightSettlement.prevCarryover}h</strong>
+                    </div>
+                    <div>
+                      <span>연장</span>
+                      <strong>{myWorkResultRow.nightSettlement.overtimeHours}h</strong>
+                    </div>
+                    <div>
+                      <span>합계</span>
+                      <strong>{myWorkResultRow.nightSettlement.totalHours}h</strong>
+                    </div>
+                    <div className="highlight">
+                      <span>산정일수</span>
+                      <strong>{myWorkResultRow.nightSettlement.calculatedWorkDays}일</strong>
+                    </div>
+                    <div>
+                      <span>부족시간</span>
+                      <strong>{myWorkResultRow.nightSettlement.shortageHours}h</strong>
+                    </div>
+                  </div>
                 </div>
               )}
-            </div>
+            </>
           );
         })()}
         <div className="section-title">
@@ -1073,7 +1119,9 @@ export function SchedulePortalView({
             {workResultSheet.year}년 ({workResultSheet.month})월 직원 근무 결과표 · 본인 확인
           </h2>
           <p>
-            본인 근태 내역 및 나이트 정산 시간을 확인한 뒤 우측 <strong>직원 확인</strong> 칸에서{" "}
+            본인 근태 내역
+            {myWorkResultRow?.member.role === "N" ? " 및 상단 나이트 정산 내역" : ""}을 확인한 뒤
+            상단 요약 카드 또는 우측 <strong>직원 확인</strong> 칸에서{" "}
             <strong>본인 확인</strong>을 눌러주세요. 확인 후 근무 내용이 수정되면 자동으로{" "}
             <strong>재확인 필요</strong>로 표시됩니다.
           </p>
@@ -1104,7 +1152,6 @@ export function SchedulePortalView({
                 <th rowSpan={2} className="col-sum">반</th>
                 <th rowSpan={2} className="col-sum">HD</th>
                 <th rowSpan={2} className="col-sum">N</th>
-                <th colSpan={6} className="col-night-group">나이트 정산 (11h / ÷8 올림)</th>
                 <th rowSpan={2} className="col-confirm">직원 확인</th>
               </tr>
               <tr>
@@ -1120,12 +1167,6 @@ export function SchedulePortalView({
                     </th>
                   );
                 })}
-                <th className="col-night">근무시간</th>
-                <th className="col-night">전월이월</th>
-                <th className="col-night">연장</th>
-                <th className="col-night">합계</th>
-                <th className="col-night">산정일수</th>
-                <th className="col-night">부족시간</th>
               </tr>
             </thead>
             <tbody>
@@ -1168,24 +1209,6 @@ export function SchedulePortalView({
                     <td className="col-sum">{isNight ? "" : row.summary.half || "·"}</td>
                     <td className="col-sum">{isNight ? "" : row.summary.hd || "·"}</td>
                     <td className="col-sum bold">{row.summary.night || (isNight ? "" : "·")}</td>
-                    <td className="col-night">
-                      {row.nightSettlement ? row.nightSettlement.workHours : ""}
-                    </td>
-                    <td className="col-night">
-                      {row.nightSettlement ? row.nightSettlement.prevCarryover : ""}
-                    </td>
-                    <td className="col-night">
-                      {row.nightSettlement ? row.nightSettlement.overtimeHours : ""}
-                    </td>
-                    <td className="col-night">
-                      {row.nightSettlement ? row.nightSettlement.totalHours : ""}
-                    </td>
-                    <td className="col-night col-night-days">
-                      {row.nightSettlement ? row.nightSettlement.calculatedWorkDays : ""}
-                    </td>
-                    <td className="col-night">
-                      {row.nightSettlement ? row.nightSettlement.shortageHours : ""}
-                    </td>
                     <td className="col-confirm">
                       {isMyRow && status.state !== "confirmed" ? (
                         <button
