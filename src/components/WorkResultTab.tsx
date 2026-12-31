@@ -64,7 +64,7 @@ import {
   isFolderSaveSupported,
   saveStaffWorkResultToFolder,
   WORK_RESULT_ROOT_FOLDER_PATH,
-  workResultExcelFilename
+  workResultApprovalExcelFilename
 } from "../workResultExcel";
 import { LeaveFormPanel } from "./LeaveFormPanel";
 
@@ -463,24 +463,16 @@ export function WorkResultTab({
       managerApprovedAt: nowIso
     };
 
-    const excelFilename = workResultExcelFilename(sheet.year, sheet.month);
+    const excelFilename = workResultApprovalExcelFilename(sheet.year, sheet.month);
     let excelLabel = excelFilename;
     let leaveFolderLabel = "";
 
     try {
-      try {
-        const res = await saveStaffWorkResultToFolder(
-          stampedSheet,
-          leaveRows,
-          schedule,
-          false
-        );
-        if (res.savedToFolder && res.folderName) {
-          excelLabel = `${res.folderName}\\${res.filename}`;
-        }
-      } catch {
-        await downloadStaffWorkResultExcel(stampedSheet, leaveRows, schedule);
-      }
+      // '근무 결과표만 인쇄' 화면 내용만 담은 결재본 엑셀(약제팀 도장 날인)을 지정 파일명으로 다운로드
+      await downloadStaffWorkResultExcel(stampedSheet, leaveRows, schedule, {
+        workResultOnly: true,
+        customFilename: excelFilename
+      });
 
       if (approvedLeaveForms.length > 0) {
         const stampDataUrl = await getManagerStampDataUrl();
@@ -513,7 +505,7 @@ export function WorkResultTab({
       mailLink.remove();
 
       setStatusMessage(
-        `근무 결과표 하단 '약제팀' 란에 부서장 도장을 날인하고, 근무 결과표(${excelFilename})와 승인된 휴가원 ${approvedLeaveForms.length}건 저장 및 ${UNIES_REPORT_EMAIL} 메일 전송 창을 열었습니다.`
+        `근무 결과표 하단 '약제팀' 란에 부서장 도장을 날인하고, 결재본 엑셀("${excelFilename}") 다운로드·승인 휴가원 ${approvedLeaveForms.length}건 저장 및 ${UNIES_REPORT_EMAIL} 메일 전송 창을 열었습니다.`
       );
     } catch {
       setStatusMessage(
