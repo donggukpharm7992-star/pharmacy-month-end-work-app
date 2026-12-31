@@ -667,6 +667,10 @@ textarea {
   min-height: 70px;
 }
 
+.assignment-print-value {
+  display: none;
+}
+
 .note-row td {
   background: #f9fbfc;
   color: var(--brown);
@@ -1188,9 +1192,14 @@ textarea {
     margin: 8mm;
   }
 
+  @page staff-assignment-page {
+    size: A4 landscape;
+    margin: 5mm 4mm;
+  }
+
   @page pharmacist-assignment-page {
     size: A4 landscape;
-    margin: 6mm;
+    margin: 5mm 3.5mm;
   }
 
   body {
@@ -2065,21 +2074,21 @@ textarea {
   .assignment-print-page .assignment-print-header {
     width: 100%;
     text-align: center;
-    margin: 0 0 6mm;
+    margin: 0 0 5mm;
   }
 
   .assignment-print-page .assignment-print-header h3 {
     width: 100%;
     margin: 0;
     text-align: center;
-    font-size: 22px;
-    line-height: 1.25;
+    font-size: 25px;
+    line-height: 1.2;
     font-weight: 800;
     color: #000000;
   }
 
   .assignment-print-page .assignment-leave-subtitle {
-    margin: 2mm 0 0;
+    margin: 1.5mm 0 0;
     text-align: center;
     font-size: 13px;
     font-weight: 700;
@@ -2101,14 +2110,42 @@ textarea {
     page-break-inside: avoid;
   }
 
+  .assignment-print-page.staff {
+    page: staff-assignment-page;
+    break-after: auto;
+  }
+
   .assignment-print-page.staff .staff-assignment-table th,
   .assignment-print-page.staff .staff-assignment-table td {
     min-width: 0;
-    padding: 2mm 1.5mm;
-    font-size: 10px;
-    line-height: 1.25;
+    padding: 1.5mm 1mm;
+    font-size: 9.5px;
+    line-height: 1.22;
     overflow-wrap: anywhere;
   }
+
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(1),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(1) { width: 6%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(2),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(2) { width: 5%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(3),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(3) { width: 5.5%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(4),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(4) { width: 19.5%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(5),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(5) { width: 5.5%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(6),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(6) { width: 5.5%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(7),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(7) { width: 19.5%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(8),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(8) { width: 9%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(9),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(9) { width: 11.5%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(10),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(10) { width: 7.5%; }
+  .assignment-print-page.staff .staff-assignment-table th:nth-child(11),
+  .assignment-print-page.staff .staff-assignment-table td:nth-child(11) { width: 5.5%; }
 
   .assignment-print-page.pharmacist {
     page: pharmacist-assignment-page;
@@ -2136,30 +2173,45 @@ textarea {
   .assignment-print-page.pharmacist .pharmacist-assignment-table th,
   .assignment-print-page.pharmacist .pharmacist-assignment-table td {
     min-width: 0;
-    padding: 1.8mm 1.2mm;
-    font-size: 9.5px;
-    line-height: 1.25;
+    padding: 1.1mm 1mm;
+    font-size: 8.8px;
+    line-height: 1.18;
     overflow-wrap: anywhere;
   }
 
-  .assignment-print-page.pharmacist .pharmacist-assignment-table th:first-child,
-  .assignment-print-page.pharmacist .pharmacist-assignment-table td:first-child {
-    width: 7%;
-  }
-
+  .assignment-print-page.pharmacist .pharmacist-assignment-table th:nth-child(1),
+  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(1) { width: 7.5%; }
   .assignment-print-page.pharmacist .pharmacist-assignment-table th:nth-child(2),
-  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(2) {
-    width: 6%;
-  }
+  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(2) { width: 5.5%; }
+  .assignment-print-page.pharmacist .pharmacist-assignment-table th:nth-child(3),
+  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(3) { width: 17%; }
+  .assignment-print-page.pharmacist .pharmacist-assignment-table th:nth-child(4),
+  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(4) { width: 15%; }
+  .assignment-print-page.pharmacist .pharmacist-assignment-table th:nth-child(5),
+  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(5) { width: 8.5%; }
+  .assignment-print-page.pharmacist .pharmacist-assignment-table th:nth-child(6),
+  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(6) { width: 8.5%; }
+  .assignment-print-page.pharmacist .pharmacist-assignment-table th:nth-child(7),
+  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(7) { width: 17%; }
+  .assignment-print-page.pharmacist .pharmacist-assignment-table th:nth-child(8),
+  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(8) { width: 8%; }
+  .assignment-print-page.pharmacist .pharmacist-assignment-table th:nth-child(9),
+  .assignment-print-page.pharmacist .pharmacist-assignment-table td:nth-child(9) { width: 13%; }
 
   .assignment-print-page .cell-input,
   .assignment-print-page .cell-textarea {
-    min-height: 0;
-    padding: 0;
-    border: 0;
-    font-size: inherit;
+    display: none !important;
+  }
+
+  .assignment-print-page .assignment-print-value {
+    display: block;
+    width: 100%;
+    color: inherit;
+    font: inherit;
     line-height: inherit;
+    text-align: center;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   th,

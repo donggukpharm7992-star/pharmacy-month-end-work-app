@@ -14,6 +14,12 @@ export type AssignmentExcelOptions = {
   headers: string[];
   rows: Array<Array<string | AssignmentExcelCell>>;
   columnWidths?: number[];
+  fitToOnePage?: boolean;
+  titleFontSize?: number;
+  headerFontSize?: number;
+  bodyFontSize?: number;
+  minRowHeight?: number;
+  lineHeight?: number;
 };
 
 function colIndexToLetter(index: number): string {
@@ -30,8 +36,8 @@ function colIndexToLetter(index: number): string {
 function estimateWrappedLineCount(text: string, effectiveColWidth: number): number {
   const cleaned = text.trim();
   if (!cleaned) return 1;
-  // 한글 기준 한 줄에 들어가는 대략적 글자 수 계산 (여유 있게 산정)
-  const charsPerLine = Math.max(4, Math.floor(effectiveColWidth * 0.52));
+  // 한글 기준 한 줄에 들어가는 대략적 글자 수 계산 (맑은 고딕 9.5~10pt 기준)
+  const charsPerLine = Math.max(5, Math.floor(effectiveColWidth * 0.56));
   return cleaned
     .split(/\r?\n/)
     .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
@@ -42,6 +48,12 @@ export async function buildAssignmentExcel(options: AssignmentExcelOptions) {
   const workbook = new ExcelJS.Workbook();
   const colCount = options.headers.length;
   const lastCol = colIndexToLetter(colCount);
+  const fitToOnePage = options.fitToOnePage ?? true;
+  const titleFontSize = options.titleFontSize ?? 25;
+  const headerFontSize = options.headerFontSize ?? 10.5;
+  const bodyFontSize = options.bodyFontSize ?? 10;
+  const minRowHeight = options.minRowHeight ?? 22;
+  const lineHeight = options.lineHeight ?? 14;
 
   const sheet = workbook.addWorksheet(options.sheetName, {
     views: [{ showGridLines: false }],
@@ -50,11 +62,12 @@ export async function buildAssignmentExcel(options: AssignmentExcelOptions) {
       orientation: "landscape",
       fitToPage: true,
       fitToWidth: 1,
-      fitToHeight: 0,
+      fitToHeight: fitToOnePage ? 1 : 0,
       horizontalCentered: true,
+      verticalCentered: false,
       showGridLines: false,
       printTitlesRow: "4:4",
-      margins: { left: 0.25, right: 0.25, top: 0.3, bottom: 0.3, header: 0, footer: 0 }
+      margins: { left: 0.12, right: 0.12, top: 0.35, bottom: 0.25, header: 0, footer: 0 }
     }
   });
 
@@ -64,35 +77,36 @@ export async function buildAssignmentExcel(options: AssignmentExcelOptions) {
       : Array.from({ length: colCount }, () => 16);
   sheet.columns = widths.map((width) => ({ width }));
 
-  // Row 1: 상단 큰 제목
+  // Row 1: 상단 큰 제목 (+3pt 확대: 기본 25pt)
   sheet.mergeCells(`A1:${lastCol}1`);
   const titleCell = sheet.getCell("A1");
   titleCell.value = options.title;
-  titleCell.font = { name: "맑은 고딕", size: 22, bold: true };
+  titleCell.font = { name: "맑은 고딕", size: titleFontSize, bold: true };
   titleCell.alignment = { horizontal: "center", vertical: "middle" };
-  sheet.getRow(1).height = 36;
+  sheet.getRow(1).height = Math.max(38, Math.round(titleFontSize * 1.6));
 
-  // Row 2: 제목 하단 연차 인원 표시 (예: 연차 2명)
+  // Row 2: 제목 하단 (연차 N명) 표기
   sheet.mergeCells(`A2:${lastCol}2`);
-  const subtitleText = formatAnnualLeaveSubtitle(options.subtitle ?? "");
+  const rawSubtitle = formatAnnualLeaveSubtitle(options.subtitle ?? "");
+  const subtitleText = rawSubtitle ? `(${rawSubtitle})` : "";
   const subtitleCell = sheet.getCell("A2");
   subtitleCell.value = subtitleText;
   subtitleCell.font = { name: "맑은 고딕", size: 13, bold: true, color: { argb: "FF334155" } };
   subtitleCell.alignment = { horizontal: "center", vertical: "middle" };
   sheet.getRow(2).height = subtitleText ? 22 : 8;
 
-  // Row 3: 제목과 표 사이 여백
+  // Row 3: 제목(연차 표기)과 업무분장표 사이 한 줄 간격
   sheet.mergeCells(`A3:${lastCol}3`);
-  sheet.getRow(3).height = 14;
+  sheet.getRow(3).height = 18;
 
   const thinEdge = { style: "thin" as const, color: { argb: "FF525B63" } };
   const borderAll = { top: thinEdge, bottom: thinEdge, left: thinEdge, right: thinEdge };
 
-  // Row 4: 테이블 헤더 (페이지 분할 시 매 페이지 상단 자동 반복)
+  // Row 4: 테이블 헤더
   const headerRow = sheet.addRow(options.headers);
-  headerRow.height = 26;
+  headerRow.height = 25;
   headerRow.eachCell((cell) => {
-    cell.font = { name: "맑은 고딕", size: 11, bold: true };
+    cell.font = { name: "맑은 고딕", size: headerFontSize, bold: true };
     cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF2F4" } };
     cell.border = borderAll;
@@ -125,7 +139,7 @@ export async function buildAssignmentExcel(options: AssignmentExcelOptions) {
       cell.value = cellDef.value;
       cell.font = {
         name: "맑은 고딕",
-        size: 10.5,
+        size: bodyFontSize,
         bold: startCol === 1 || Boolean(cellDef.highlightRed),
         color: cellDef.highlightRed ? { argb: "FFB91C1C" } : { argb: "FF111827" }
       };
@@ -147,7 +161,7 @@ export async function buildAssignmentExcel(options: AssignmentExcelOptions) {
       colCursor = endCol + 1;
     });
 
-    excelRow.height = Math.max(26, maxLines * 16 + 8);
+    excelRow.height = Math.max(minRowHeight, Math.round(maxLines * lineHeight + 6));
   });
 
   sheet.pageSetup.printArea = `A1:${lastCol}${sheet.rowCount}`;

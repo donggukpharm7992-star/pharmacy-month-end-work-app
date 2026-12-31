@@ -2148,21 +2148,27 @@ function AssignmentTab({
         >
           {cell.editable ? (
             column.key === "name" ? (
-              <input readOnly={isViewerMode}
-                className="cell-input"
-                value={value}
-                onChange={(event) =>
-                  onPharmacistCellChange(row.id, column.key, event.currentTarget.value)
-                }
-              />
+              <>
+                <input readOnly={isViewerMode}
+                  className="cell-input"
+                  value={value}
+                  onChange={(event) =>
+                    onPharmacistCellChange(row.id, column.key, event.currentTarget.value)
+                  }
+                />
+                <span className="assignment-print-value">{value}</span>
+              </>
             ) : (
-              <textarea readOnly={isViewerMode}
-                className="cell-textarea"
-                value={displayValue}
-                onChange={(event) =>
-                  onPharmacistCellChange(row.id, column.key, event.currentTarget.value)
-                }
-              />
+              <>
+                <textarea readOnly={isViewerMode}
+                  className="cell-textarea"
+                  value={displayValue}
+                  onChange={(event) =>
+                    onPharmacistCellChange(row.id, column.key, event.currentTarget.value)
+                  }
+                />
+                <span className="assignment-print-value">{displayValue}</span>
+              </>
             )
           ) : (
             displayValue
@@ -2185,7 +2191,13 @@ function AssignmentTab({
         rows: staffAssignments.map((row, rowIndex) =>
           staffAssignmentColumns.map((column) => getStaffEditValue(row, rowIndex, column.key))
         ),
-        columnWidths: [11, 10, 10, 22, 11, 11, 22, 14, 16, 16, 16]
+        columnWidths: [10.5, 8, 9.5, 32, 9.5, 9.5, 32, 16, 22, 14, 10],
+        fitToOnePage: true,
+        titleFontSize: 25,
+        headerFontSize: 10.5,
+        bodyFontSize: 10,
+        minRowHeight: 24,
+        lineHeight: 14.5
       });
       if (!isViewerMode) onStaffExport();
       return;
@@ -2239,7 +2251,13 @@ function AssignmentTab({
       subtitle: scheduleSubtitle,
       headers: pharmacistAssignment.columns.map((column) => column.label),
       rows: excelRows,
-      columnWidths: [12, 10, 28, 24, 15, 15, 30, 17, 20]
+      columnWidths: [13, 10, 30, 27, 15, 15, 30, 15, 25],
+      fitToOnePage: true,
+      titleFontSize: 25,
+      headerFontSize: 10.5,
+      bodyFontSize: 9.5,
+      minRowHeight: 19,
+      lineHeight: 13.5
     });
     if (!isViewerMode) onPharmacistExport();
   }
@@ -2279,7 +2297,7 @@ function AssignmentTab({
             <h3>{year}년 {month}월 직원 업무 분장</h3>
             {formatAnnualLeaveSubtitle(scheduleSubtitle) && (
               <p className="assignment-leave-subtitle">
-                {formatAnnualLeaveSubtitle(scheduleSubtitle)}
+                ({formatAnnualLeaveSubtitle(scheduleSubtitle)})
               </p>
             )}
           </div>
@@ -2303,27 +2321,33 @@ function AssignmentTab({
                     return (
                       <td key={`${rowIndex}-${column.key}`} className="editable-cell staff-task-text">
                         {lunchColumn ? value : compact ? (
-                          <input readOnly={isViewerMode}
-                            className="cell-input"
-                            value={value}
-                            onChange={(event) =>
-                              setStaffCellEdits({
-                                ...staffCellEdits,
-                                [editKey]: event.currentTarget.value
-                              })
-                            }
-                          />
+                          <>
+                            <input readOnly={isViewerMode}
+                              className="cell-input"
+                              value={value}
+                              onChange={(event) =>
+                                setStaffCellEdits({
+                                  ...staffCellEdits,
+                                  [editKey]: event.currentTarget.value
+                                })
+                              }
+                            />
+                            <span className="assignment-print-value">{value}</span>
+                          </>
                         ) : (
-                          <textarea readOnly={isViewerMode}
-                            className="cell-textarea assignment-textarea"
-                            value={value}
-                            onChange={(event) =>
-                              setStaffCellEdits({
-                                ...staffCellEdits,
-                                [editKey]: event.currentTarget.value
-                              })
-                            }
-                          />
+                          <>
+                            <textarea readOnly={isViewerMode}
+                              className="cell-textarea assignment-textarea"
+                              value={value}
+                              onChange={(event) =>
+                                setStaffCellEdits({
+                                  ...staffCellEdits,
+                                  [editKey]: event.currentTarget.value
+                                })
+                              }
+                            />
+                            <span className="assignment-print-value">{value}</span>
+                          </>
                         )}
                       </td>
                     );
@@ -2364,7 +2388,7 @@ function AssignmentTab({
               <h3>{pharmacistAssignment.title}</h3>
               {formatAnnualLeaveSubtitle(scheduleSubtitle) && (
                 <p className="assignment-leave-subtitle">
-                  {formatAnnualLeaveSubtitle(scheduleSubtitle)}
+                  ({formatAnnualLeaveSubtitle(scheduleSubtitle)})
                 </p>
               )}
             </div>
@@ -2415,6 +2439,7 @@ function AssignmentTab({
                           onPharmacistCellChange(row.id, "name", event.currentTarget.value)
                         }
                       />
+                      <span className="assignment-print-value">{getPharmacistCellValue(row, "name")}</span>
                     </td>
                   ) : renderPharmacistCells(row)}
                 </tr>
