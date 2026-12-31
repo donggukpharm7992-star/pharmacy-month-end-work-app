@@ -579,7 +579,11 @@ export function WorkResultTab({
                         </>
                       ) : (
                         <span className={`portal-status-pill ${req.status}`}>
-                          {req.status === "approved" ? "승인·반영 완료" : "반려됨"}
+                          {req.status === "approved"
+                            ? req.autoApproved
+                              ? "자동 승인·반영 완료"
+                              : "승인·반영 완료"
+                            : "반려됨"}
                         </span>
                       )}
                     </div>
@@ -792,7 +796,11 @@ export function WorkResultTab({
                         </>
                       ) : (
                         <span className={`portal-status-pill ${req.status}`}>
-                          {req.status === "approved" ? "승인·반영 완료" : "반려됨"}
+                          {req.status === "approved"
+                            ? req.autoApproved
+                              ? "자동 승인·반영 완료"
+                              : "승인·반영 완료"
+                            : "반려됨"}
                         </span>
                       )}
                     </div>

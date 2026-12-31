@@ -1083,8 +1083,60 @@ export default function App() {
     );
   }, [authUser, currentWorkResultMonthKey, firebaseReady, isPortalMode]);
 
+  const [appliedPortalRequestIds, setAppliedPortalRequestIds] = useLocalStorageState<
+    Record<string, boolean>
+  >("pharmacy-app-applied-portal-request-ids", {});
+
+  // 자동 승인된 직원 휴가 요청이 Firestore/로컬에서 들어오면 관리자 근무 결과표·연차 현황에 자동 반영
+  useEffect(() => {
+    const unappliedApprovedStaff = portalRequests.filter(
+      (req) =>
+        req.group === "staff" &&
+        req.status === "approved" &&
+        !appliedPortalRequestIds[req.id]
+    );
+    if (unappliedApprovedStaff.length === 0) return;
+
+    setWorkResultByMonth((current) => {
+      const next = { ...current };
+      for (const req of unappliedApprovedStaff) {
+        const existing = next[req.monthKey] ?? {
+          cells: {},
+          nightOverrides: {},
+          note: "",
+          finalized: false
+        };
+        next[req.monthKey] = applyApprovedStaffRequestToMonthEdits(existing, req);
+      }
+      return next;
+    });
+
+    setAppliedPortalRequestIds((current) => {
+      const next = { ...current };
+      for (const req of unappliedApprovedStaff) {
+        next[req.id] = true;
+      }
+      return next;
+    });
+  }, [appliedPortalRequestIds, portalRequests, setAppliedPortalRequestIds, setWorkResultByMonth]);
+
   async function handleSubmitPortalRequest(request: ScheduleChangeRequest) {
     setPortalRequests((current) => [request, ...current]);
+    if (request.group === "staff" && request.status === "approved") {
+      setWorkResultByMonth((current) => {
+        const existing = current[request.monthKey] ?? {
+          cells: {},
+          nightOverrides: {},
+          note: "",
+          finalized: false
+        };
+        return {
+          ...current,
+          [request.monthKey]: applyApprovedStaffRequestToMonthEdits(existing, request)
+        };
+      });
+      setAppliedPortalRequestIds((current) => ({ ...current, [request.id]: true }));
+    }
     if (firebaseReady && authUser) {
       await writePortalRequestToCloud({
         ...request,
@@ -1205,6 +1257,7 @@ export default function App() {
           [request.monthKey]: applyApprovedStaffRequestToMonthEdits(existing, request)
         };
       });
+      setAppliedPortalRequestIds((current) => ({ ...current, [request.id]: true }));
     }
   }
 

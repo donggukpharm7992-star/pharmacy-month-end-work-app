@@ -102,25 +102,11 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
-    }
-
     function isAdmin() {
       return isAuthenticatedWithEmail() &&
              exists(/databases/$(database)/documents/appConfig/admins) &&
              get(/databases/$(database)/documents/appConfig/admins).data.adminEmails is list &&
              userEmail() in get(/databases/$(database)/documents/appConfig/admins).data.adminEmails;
-    }
-
-    function uidUnchanged(field) {
-      return !(field in request.resource.data) ||
-             request.resource.data[field] == request.auth.uid;
-    }
-
-    function uidNotModified(field) {
-      return !(field in request.resource.data) ||
-             request.resource.data[field] == resource.data[field];
     }
 
     function hasRequiredFields(data, fields) {
@@ -261,6 +247,7 @@ service cloud.firestore {
                'requestType',
                'reason',
                'status',
+               'autoApproved',
                'createdAt',
                'createdByEmail',
                'createdByUid',
@@ -277,6 +264,7 @@ service cloud.firestore {
              isNonEmptyString(data.requestType, 60) &&
              isBoundedString(data.reason, 0, 300) &&
              data.status in ['pending', 'approved', 'rejected'] &&
+             (!('autoApproved' in data) || data.autoApproved == null || data.autoApproved is bool) &&
              isNonEmptyString(data.createdAt, 40) &&
              (!('createdByEmail' in data) || data.createdByEmail == null || isValidLowercaseEmail(data.createdByEmail)) &&
              isValidOptionalString(data, 'createdByUid', 1, 128) &&
@@ -350,12 +338,24 @@ service cloud.firestore {
 
       allow create: if isAuthenticatedWithEmail() &&
                        isValidPortalRequest(request.resource.data, requestId) &&
-                       request.resource.data.status == 'pending' &&
                        request.resource.data.createdByUid == request.auth.uid &&
                        request.resource.data.createdByEmail == userEmail() &&
-                       (!('decidedAt' in request.resource.data) ||
-                        request.resource.data.decidedAt == null ||
-                        request.resource.data.decidedAt == '');
+                       (
+                         (
+                           request.resource.data.status == 'pending' &&
+                           (!('decidedAt' in request.resource.data) ||
+                            request.resource.data.decidedAt == null ||
+                            request.resource.data.decidedAt == '') &&
+                           (!('autoApproved' in request.resource.data) ||
+                            request.resource.data.autoApproved == null ||
+                            request.resource.data.autoApproved == false)
+                         ) ||
+                         (
+                           request.resource.data.status == 'approved' &&
+                           request.resource.data.autoApproved == true &&
+                           request.resource.data.requestType in ['annual', 'half']
+                         )
+                       );
 
       allow update: if isAdmin() &&
                        isValidPortalRequest(request.resource.data, requestId) &&

@@ -13,7 +13,9 @@ import {
 import { useMemo, useState } from "react";
 import { buildScheduleWeeks, MonthSchedule } from "../domain/schedule";
 import {
+  buildDailyPortalOverlay,
   encodeRequestTransferCode,
+  evaluatePortalRequestApproval,
   PORTAL_REQUEST_TYPE_LABELS,
   PortalRequesterGroup,
   PortalRequestType,
@@ -190,6 +192,28 @@ export function SchedulePortalView({
   const needsSwapTarget =
     requestType === "duty_swap" || requestType === "night_change";
 
+  const approvalEval = useMemo(
+    () =>
+      evaluatePortalRequestApproval({
+        schedule,
+        workResultSheet,
+        requests,
+        dateKey: effectiveDateKey,
+        requestType,
+        group,
+        requesterName
+      }),
+    [effectiveDateKey, group, requestType, requesterName, requests, schedule, workResultSheet]
+  );
+
+  const dailyOverlay = useMemo(
+    () => buildDailyPortalOverlay(schedule, workResultSheet, requests),
+    [requests, schedule, workResultSheet]
+  );
+
+  const isBlockedWithoutReason =
+    approvalEval.isLeaveType && approvalEval.isBlockedDay && reason.trim().length === 0;
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (firebaseReady && !authUser) {
@@ -202,6 +226,16 @@ export function SchedulePortalView({
       return;
     }
 
+    if (approvalEval.isLeaveType && approvalEval.isBlockedDay && !reason.trim()) {
+      setFeedback(
+        `[${effectiveDateKey}]은 휴가 금지일(${approvalEval.blockedTitles.join(", ")})입니다. 기본 휴가 신청이 제한되며, 예외 사유를 입력해야 관리자 수동 승인을 요청할 수 있습니다.`
+      );
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const isAutoApprove = approvalEval.decision === "auto_approve";
+
     const req: ScheduleChangeRequest = {
       id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       monthKey,
@@ -212,8 +246,10 @@ export function SchedulePortalView({
       dateKey: effectiveDateKey,
       requestType,
       reason: reason.trim(),
-      status: "pending",
-      createdAt: new Date().toISOString()
+      status: isAutoApprove ? "approved" : "pending",
+      autoApproved: isAutoApprove ? true : undefined,
+      createdAt: nowIso,
+      decidedAt: isAutoApprove ? nowIso : undefined
     };
 
     setSubmittingRequest(true);
@@ -222,7 +258,9 @@ export function SchedulePortalView({
       setReason("");
       setSwapTargetName("");
       setFeedback(
-        `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 관리자 화면으로 실시간 전송되었습니다.`
+        isAutoApprove
+          ? `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 자동 승인되어 근무표 및 근무 결과표에 즉시 반영되었습니다!`
+          : `[${effectiveDateKey}] ${trimmedName}님의 "${PORTAL_REQUEST_TYPE_LABELS[requestType]}" 신청이 관리자 수동 승인 요청으로 전송되었습니다.`
       );
     } catch {
       setFeedback("신청 전송 중 오류가 발생했습니다. 로그인 상태를 확인 후 다시 시도해 주세요.");
@@ -474,26 +512,55 @@ export function SchedulePortalView({
             </div>
 
             <label>
-              <span>사유 / 메모</span>
+              <span>
+                사유 / 메모
+                {approvalEval.isLeaveType && approvalEval.isBlockedDay
+                  ? " (휴가 금지일 예외 신청 시 필수)"
+                  : ""}
+              </span>
               <input
                 type="text"
                 value={reason}
-                placeholder="예: 연차 사용, 예비군 공가, 신입 교육, 당직 교대 등"
+                placeholder={
+                  approvalEval.isLeaveType && approvalEval.isBlockedDay
+                    ? "휴가 금지일 예외 사유를 입력해야 관리자 승인 요청이 가능합니다"
+                    : "예: 연차 사용, 예비군 공가, 신입 교육, 당직 교대 등"
+                }
                 onChange={(e) => setReason(e.currentTarget.value)}
               />
             </label>
 
+            <div
+              className={`portal-policy-notice ${
+                approvalEval.isLeaveType && approvalEval.isBlockedDay
+                  ? "blocked"
+                  : approvalEval.decision === "auto_approve"
+                    ? "auto"
+                    : "manual"
+              }`}
+            >
+              {approvalEval.summary}
+            </div>
+
             <button
               type="submit"
               className="wr-primary-btn portal-submit-btn"
-              disabled={submittingRequest || (firebaseReady && !authUser)}
+              disabled={
+                submittingRequest ||
+                (firebaseReady && !authUser) ||
+                isBlockedWithoutReason
+              }
             >
               <Send size={15} />{" "}
               {submittingRequest
-                ? "관리자에게 전송 중..."
+                ? "처리 중..."
                 : firebaseReady && !authUser
                   ? "상단에서 Google 로그인 후 신청 가능"
-                  : "신청 등록 (관리자 화면에 자동 전송)"}
+                  : isBlockedWithoutReason
+                    ? "휴가 금지일 — 신청 제한 (사유 입력 시 관리자 승인 요청)"
+                    : approvalEval.decision === "auto_approve"
+                      ? "신청 등록 (즉시 자동 승인)"
+                      : "신청 등록 (관리자 수동 승인 요청)"}
             </button>
           </form>
 
@@ -529,7 +596,9 @@ export function SchedulePortalView({
                         {req.status === "pending"
                           ? "승인 대기"
                           : req.status === "approved"
-                            ? "승인 완료"
+                            ? req.autoApproved
+                              ? "자동 승인"
+                              : "승인 완료"
                             : "반려"}
                       </span>
                       {!firebaseReady && req.status === "pending" && (
@@ -596,17 +665,77 @@ export function SchedulePortalView({
                             ? scheduleCellEdits[`${day.dateKey}:${duty.id}`] ?? duty.get(day)
                             : "";
                           const isOff = day && (day.weekday === 0 || day.weekday === 6 || day.holiday);
+                          const dutyChanges = day
+                            ? dailyOverlay[day.dateKey]?.dutyChangesByRowId[duty.id] ?? []
+                            : [];
                           return (
                             <td
                               key={day ? `${day.dateKey}-${duty.id}` : `empty-${week.index}-${duty.id}-${idx}`}
                               className={isOff ? "off-day-cell" : ""}
                             >
-                              {value}
+                              {value && <div>{value}</div>}
+                              {dutyChanges.map((changeText) => (
+                                <div key={changeText} className="portal-duty-changed">
+                                  → {changeText}
+                                </div>
+                              ))}
                             </td>
                           );
                         })}
                       </tr>
                     ))}
+                    <tr className="portal-leave-row">
+                      <td className="time-col">연차 / 반차</td>
+                      {week.days.map((day, idx) => {
+                        const ov = day ? dailyOverlay[day.dateKey] : undefined;
+                        return (
+                          <td
+                            key={day ? `${day.dateKey}-leave` : `empty-${week.index}-leave-${idx}`}
+                            className="portal-leave-cell"
+                          >
+                            {ov?.annualNames.map((name) => (
+                              <span key={`a-${name}`} className="portal-leave-chip annual">
+                                연: {name}
+                              </span>
+                            ))}
+                            {ov?.halfNames.map((name) => (
+                              <span key={`h-${name}`} className="portal-leave-chip half">
+                                반: {name}
+                              </span>
+                            ))}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                    <tr className="portal-event-row">
+                      <td className="time-col">일정 / 휴가금지</td>
+                      {week.days.map((day, idx) => {
+                        const titles = day
+                          ? [day.holidayName, ...day.events.map((ev) => ev.title)].filter(Boolean)
+                          : [];
+                        return (
+                          <td
+                            key={day ? `${day.dateKey}-ev` : `empty-${week.index}-ev-${idx}`}
+                            className={
+                              titles.some((t) => t?.includes("휴가금지"))
+                                ? "portal-blocked-cell"
+                                : ""
+                            }
+                          >
+                            {titles.map((title) => (
+                              <div
+                                key={title}
+                                className={
+                                  title?.includes("휴가금지") ? "portal-blocked-label" : "portal-event-label"
+                                }
+                              >
+                                {title}
+                              </div>
+                            ))}
+                          </td>
+                        );
+                      })}
+                    </tr>
                   </tbody>
                 </table>
               </div>

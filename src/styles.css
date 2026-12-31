@@ -3390,3 +3390,89 @@ button:disabled {
   border-radius: 8px;
   font-weight: 800;
 }
+
+/* =========================================================
+   포털 근무표 당직 수정(파란색) · 연차/반차 행 · 휴가금지 정책 안내
+   ========================================================= */
+.portal-duty-changed {
+  margin-top: 2px;
+  color: #1565c0;
+  font-weight: 800;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.portal-leave-row td {
+  background: #fffcf7;
+  vertical-align: top;
+}
+
+.portal-leave-cell {
+  padding: 3px 2px !important;
+}
+
+.portal-leave-chip {
+  display: inline-block;
+  margin: 1px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.portal-leave-chip.annual {
+  background: #ffe3cc;
+  color: #9e4000;
+}
+
+.portal-leave-chip.half {
+  background: #e3f2fd;
+  color: #1565c0;
+}
+
+.portal-event-row td {
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.portal-blocked-cell {
+  background: #fff0ee !important;
+}
+
+.portal-blocked-label {
+  color: #b42318;
+  font-weight: 800;
+}
+
+.portal-event-label {
+  color: #4f5e69;
+  font-weight: 600;
+}
+
+.portal-policy-notice {
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.portal-policy-notice.auto {
+  background: #e7f6ec;
+  border: 1px solid #a8dbb8;
+  color: #176938;
+}
+
+.portal-policy-notice.manual {
+  background: #eef4fa;
+  border: 1px solid #b6cde3;
+  color: #1c4d7a;
+}
+
+.portal-policy-notice.blocked {
+  background: #ffecea;
+  border: 1px solid #f0b3ad;
+  color: #b42318;
+}
